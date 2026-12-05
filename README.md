@@ -64,10 +64,11 @@ Großes Modell auf mehreren 900 × 600-mm-Bogen, ohne Gravur-Beschriftung:
 python3 slicer.py modell.obj --thickness 3 --sheet-width 900 --sheet-height 600 --no-label
 ```
 
-Mit Kerf-Kompensation für einen 0,2-mm-Laserstrahl:
+Mit Kerf-Kompensation für einen 0,2-mm-Laserstrahl und eigenen Farben
+(Hex-Werte in Anführungszeichen, da `#` in der Shell einen Kommentar einleitet):
 
 ```bash
-python3 slicer.py modell.ply --thickness 2 --kerf 0.2
+python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --label-color orange
 ```
 
 ## Funktionsweise
@@ -100,6 +101,25 @@ Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
 automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
 mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel), damit sie beim
 Ausschneiden nicht angeschnitten werden.
+
+#### Farbangaben
+
+Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Namen:
+`red`, `blue`, `green`, `black`, `white`, `yellow`, `cyan`, `magenta`, `orange`.
+
+**Achtung (bash/zsh):** Eine führende Raute leitet in der Shell einen Kommentar ein –
+`--cut-color #00FF00` schluckt das Argument („expected one argument“). Deshalb in
+Anführungszeichen setzen oder die Raute weglassen:
+
+```bash
+python3 slicer.py tests/cone.stl --thickness 2 --height 150 --holes 2 \
+    --cut-color '#00FF00' --label-color orange    # korrekt
+python3 slicer.py tests/cone.stl --cut-color green --label-color orange  # auch korrekt
+python3 slicer.py tests/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar
+```
+
+Für die Zuordnung in der Lasersoftware zwei klar getrennte Farben wählen (z. B. grün
+fürs Schneiden und orange fürs Gravur-Layer).
 
 In LightBurn/RDWorks/Trotec & Co. einfach eine Operation auf Rot und eine auf Blau
 legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT - ROT (schneiden)“
