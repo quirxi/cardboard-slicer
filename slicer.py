@@ -153,80 +153,116 @@ def bbox(poly: Polygon) -> tuple[float, float]:
     return maxx - minx, maxy - miny
 
 
+ROTATION_STEPS = (0, 15, 30, 45, 60, 75, 90)
+
+
+def rotate_poly(poly: Polygon, deg: float) -> Polygon:
+    """Rotate a polygon counter-clockwise by deg degrees around the origin."""
+    if deg == 0:
+        return poly
+    a = math.radians(deg)
+    ca, sa = math.cos(a), math.sin(a)
+
+    def rp(p):
+        return (p[0] * ca - p[1] * sa, p[0] * sa + p[1] * ca)
+
+    return orient(Polygon([rp(p) for p in poly.exterior.coords],
+                          [[rp(p) for p in r.coords] for r in poly.interiors]), 1.0)
+
+
 def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
          rotate: bool = True) -> list[Sheet]:
-    """Simple shelf packing: place parts in rows, sorted by height.
+    """First-fit-decreasing shelf packing with free rotation of parts.
 
+    Every part is tried in several rotation angles and the orientation with
+    the smallest bounding box is preferred. Parts are sorted by size and each
+    part goes into the first shelf it fits on any sheet, so leftover space on
+    earlier sheets is reused before a new shelf or sheet is opened.
     Filling starts at the top edge of the sheet and continues downwards, so
     both the DXF (y-up) and the SVG (y-down) view show the stack growing from
     the top edge of the sheet.
     """
-    entries = []
-    for part in parts:
-        poly = part.polygon
-        w, h = bbox(poly)
-        if rotate and h > w:
-            poly = Polygon([(p[1], -p[0]) for p in poly.exterior.coords],
-                           [[(p[1], -p[0]) for p in r.coords] for r in poly.interiors])
-            poly = orient(poly, 1.0)
-            w, h = h, w
-        entries.append((part, poly, w, h))
-    entries.sort(key=lambda e: e[3], reverse=True)
-
     usable_w = sheet_w - 2 * margin
     usable_h = sheet_h - 2 * margin
 
-    sheets: list[Sheet] = []
-    cursor_x = 0.0
-    cursor_y = 0.0
-    shelf_h = 0.0
-    sheet = None
+    entries = []
+    for part in parts:
+        cands = []
+        for deg in (ROTATION_STEPS if rotate else (0,)):
+            poly = rotate_poly(part.polygon, deg)
+            w, h = bbox(poly)
+            cands.append((poly, w, h))
+        fits_usable = [c for c in cands if c[1] <= usable_w and c[2] <= usable_h]
+        if not fits_usable:
+            w, h = bbox(part.polygon)
+            entries.append((part, cands, None, w, h))
+            continue
+        # preferred orientation: smallest bounding box area, then lowest
+        best = min(fits_usable, key=lambda c: (round(c[1] * c[2], 6), c[2]))
+        entries.append((part, cands, best, best[1], best[2]))
+    entries.sort(key=lambda e: (-(e[3] * e[4]), -max(e[3], e[4])))
 
-    def new_sheet():
-        nonlocal sheet, cursor_x, cursor_y, shelf_h
+    sheets: list[Sheet] = []
+    shelves: list[dict] = []  # {sheet, y, h, cursor_x} in creation order
+
+    def new_sheet() -> Sheet:
         sheet = Sheet(index=len(sheets) + 1)
         sheets.append(sheet)
-        cursor_x = margin
-        cursor_y = sheet_h - margin
-        shelf_h = 0.0
+        return sheet
 
-    def place(part, poly, w, h):
-        nonlocal cursor_x
+    def new_shelf_top(sheet: Sheet) -> float:
+        sheet_shelves = [s for s in shelves if s["sheet"] is sheet]
+        if not sheet_shelves:
+            return sheet_h - margin
+        last = sheet_shelves[-1]
+        return last["y"] - last["h"] - margin
+
+    def place(part, cand, shelf):
+        poly, w, h = cand
         minx, _, _, maxy = poly.bounds
-        # poly may be the 90deg-rotated variant - store it so exports use the
-        # same orientation the placement was computed for.
-        sheet.parts.append(Placed(Part(part.layer, part.z, poly),
-                                  cursor_x - minx, cursor_y - maxy))
-        cursor_x += w + margin
+        # poly may be a rotated variant - store it so exports use the same
+        # orientation the placement was computed for.
+        shelf["sheet"].parts.append(Placed(Part(part.layer, part.z, poly),
+                                           shelf["cursor_x"] - minx,
+                                           shelf["y"] - maxy))
+        shelf["cursor_x"] += w + margin
 
-    def next_row(h: float) -> bool:
-        """Start a new shelf on the current sheet; True if the part fits."""
-        nonlocal cursor_x, cursor_y, shelf_h
-        top = cursor_y - (shelf_h + margin) if shelf_h > 0 else cursor_y
-        if top - h >= margin:
-            cursor_y = top
-            cursor_x = margin
-            shelf_h = h
-            return True
-        return False
-
-    new_sheet()
     too_big: list[tuple[int, float, float]] = []
-    for part, poly, w, h in entries:
-        if w > usable_w or h > usable_h:
+    for part, cands, best, w, h in entries:
+        if best is None:
             too_big.append((part.layer, w, h))
             continue
-        fits_row = cursor_x + w + margin <= sheet_w - margin
-        fits_shelf = h <= shelf_h
-        if fits_row and fits_shelf:
-            place(part, poly, w, h)
+        placed = False
+        # first fit: earliest existing shelf with room for this part
+        for shelf in shelves:
+            if h > shelf["h"] + 1e-9:
+                continue
+            remaining = sheet_w - margin - shelf["cursor_x"]
+            fits = [c for c in cands
+                    if c[1] <= remaining + 1e-9 and c[2] <= shelf["h"] + 1e-9]
+            if fits:
+                place(part, min(fits, key=lambda c: (c[1], c[1] * c[2])), shelf)
+                placed = True
+                break
+        if placed:
             continue
-        if (fits_row or fits_shelf) and next_row(h):
-            place(part, poly, w, h)
-            continue
-        new_sheet()
-        shelf_h = h
-        place(part, poly, w, h)
+        # no existing shelf: open a new shelf on the first sheet that has
+        # vertical room left, otherwise on a fresh sheet
+        for sheet in list(sheets) + [None]:
+            if sheet is None:
+                sheet = new_sheet()
+            top = new_shelf_top(sheet)
+            fits = [c for c in cands if top - c[2] >= margin - 1e-9]
+            if fits:
+                cand = min(fits, key=lambda c: (round(c[1] * c[2], 6), c[2]))
+                shelf = {"sheet": sheet, "y": top, "h": cand[2],
+                         "cursor_x": margin}
+                shelves.append(shelf)
+                place(part, cand, shelf)
+                placed = True
+                break
+        if not placed:
+            too_big.append((part.layer, w, h))
     if too_big:
         layers = sorted({layer for layer, _, _ in too_big})
         shown = ", ".join(str(layer) for layer in layers[:5])
