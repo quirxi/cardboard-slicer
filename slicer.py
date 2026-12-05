@@ -211,14 +211,11 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         return False
 
     new_sheet()
+    too_big: list[tuple[int, float, float]] = []
     for part, poly, w, h in entries:
         if w > usable_w or h > usable_h:
-            raise SystemExit(
-                _("Part of layer {layer} ({w:.1f} x {h:.1f} mm) does not fit on the "
-                  "sheet ({uw:.1f} x {uh:.1f} mm usable). Increase the sheet size or "
-                  "scale the model.").format(
-                      layer=part.layer, w=w, h=h, uw=usable_w, uh=usable_h)
-            )
+            too_big.append((part.layer, w, h))
+            continue
         fits_row = cursor_x + w + margin <= sheet_w - margin
         fits_shelf = h <= shelf_h
         if fits_row and fits_shelf:
@@ -230,6 +227,23 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         new_sheet()
         shelf_h = h
         place(part, poly, w, h)
+    if too_big:
+        layers = sorted({layer for layer, _, _ in too_big})
+        shown = ", ".join(str(layer) for layer in layers[:5])
+        if len(layers) > 5:
+            shown += f", … ({len(layers)} layers total)"
+        w_max = max(w for _, w, _ in too_big)
+        h_max = max(h for _, _, h in too_big)
+        raise SystemExit(
+            _("{n} part(s) do not fit on the sheet ({uw:.1f} x {uh:.1f} mm "
+              "usable), e.g. layers {layers}. The largest part needs "
+              "{w:.1f} x {h:.1f} mm, so the sheet must be at least "
+              "{sw:.1f} x {sh:.1f} mm (incl. {m:g} mm margins). Increase "
+              "--sheet-width/--sheet-height or scale the model down.").format(
+                  n=len(too_big), uw=usable_w, uh=usable_h, layers=shown,
+                  w=w_max, h=h_max, sw=w_max + 2 * margin, sh=h_max + 2 * margin,
+                  m=margin)
+        )
     return sheets
 
 

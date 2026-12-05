@@ -174,5 +174,7 @@ msgid "COLOR"
 msgstr "FARBE"
 
 
+msgid "{n} part(s) do not fit on the sheet ({uw:.1f} x {uh:.1f} mm usable), e.g. layers {layers}. The largest part needs {w:.1f} x {h:.1f} mm, so the sheet must be at least {sw:.1f} x {sh:.1f} mm (incl. {m:g} mm margins). Increase --sheet-width/--sheet-height or scale the model down."
+msgstr "{n} Teil(e) passen nicht auf den Bogen ({uw:.1f} x {uh:.1f} mm nutzbar), z. B. Schichten {layers}. Das größte Teil braucht {w:.1f} x {h:.1f} mm, der Bogen muss also mindestens {sw:.1f} x {sh:.1f} mm groß sein (inkl. {m:g} mm Rand). --sheet-width/--sheet-height erhöhen oder das Modell skalieren."
 msgid "trimesh needs the missing module '{mod}' for polygon handling – install it with: pip install {mod}"
 msgstr "trimesh benötigt das fehlende Modul '{mod}' für die Polygonverarbeitung – installiere es mit: pip install {mod}"
