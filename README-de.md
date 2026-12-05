@@ -124,10 +124,10 @@ Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Nam
 Anführungszeichen setzen oder die Raute weglassen:
 
 ```bash
-python3 slicer.py tests/cone.stl --thickness 2 --height 150 --holes 2 \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes 2 \
     --cut-color '#00FF00' --label-color orange    # korrekt
-python3 slicer.py tests/cone.stl --cut-color green --label-color orange  # auch korrekt
-python3 slicer.py tests/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar
+python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # auch korrekt
+python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar
 ```
 
 Für die Zuordnung in der Lasersoftware zwei klar getrennte Farben wählen (z. B. grün
@@ -166,8 +166,8 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ## Tests
 
 ```bash
-python3 tests/make_test_models.py   # erzeugt tests/cone.stl/.obj/.ply und tests/sphere.stl
-python3 slicer.py tests/cone.stl --thickness 10 --output-dir out
+python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply und tests/sphere.stl
+python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
