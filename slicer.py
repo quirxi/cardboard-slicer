@@ -339,6 +339,15 @@ def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
 def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                thickness: float, label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF"):
+    """SVG-Export mit y-Flip: Modell- und DXF-y zeigen nach oben, SVG-y nach
+    unten – gespiegelt exportieren, damit beide Ansichten gleich orientiert sind."""
+    return _export_svg_inner(sheet, path, sheet_w, sheet_h, thickness, label,
+                             cut_color, label_color)
+
+
+def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
+                      thickness: float, label: bool,
+                      cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -351,20 +360,20 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
     ]
     for placed in sheet.parts:
         poly = placed.part.polygon
-        lines.append(_polygon_svg(poly, placed.x, placed.y))
+        lines.append(_polygon_svg(poly, placed.x, placed.y, sheet_h))
     lines.append("</g>")
     if label:
         lines.append(f'<g id="LABEL" inkscape:groupmode="layer" '
                      f'inkscape:label="LABEL (gravieren)" fill="{label_color}" '
                      f'stroke="none" font-family="sans-serif" font-size="4" '
-                     f'text-anchor="middle">')
+                     f'text-anchor="middle" dominant-baseline="central">')
         for placed in sheet.parts:
             poly = placed.part.polygon
             placement = label_placement(poly, placed.part, thickness)
             if placement is None:
                 continue
             text, fs, lx, ly = placement
-            cx, cy = lx + placed.x, ly + placed.y
+            cx, cy = lx + placed.x, sheet_h - (ly + placed.y)
             lines.append(
                 f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>'
             )
@@ -373,9 +382,9 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _polygon_svg(poly: Polygon, dx: float, dy: float) -> str:
+def _polygon_svg(poly: Polygon, dx: float, dy: float, height: float) -> str:
     def ring_path(ring) -> str:
-        pts = [(x + dx, y + dy) for x, y in ring.coords]
+        pts = [(x + dx, height - (y + dy)) for x, y in ring.coords]
         d = f"M {pts[0][0]:.3f} {pts[0][1]:.3f} "
         d += " ".join(f"L {x:.3f} {y:.3f}" for x, y in pts[1:])
         return d + " Z"

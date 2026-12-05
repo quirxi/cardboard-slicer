@@ -99,11 +99,12 @@ Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
 | Blau (`#0000FF`, DXF-Farbe 5) | Schicht-Beschriftung | Gravur/Markierung, niedrige Leistung |
 
 Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
-automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
-mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel) und **adaptiv
-skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst die Schrift verkleinert,
-dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts mehr, bleibt das Teil
-unbeschriftet. Große Teile behalten die 4-mm-Schrift mit voller Information.
+automatisch die nächstgelegene Indexfarbe). Beschriftungen werden **oben** im Teil
+platziert – oberhalb der Passlöcher, sofern die Restfläche die Schriftbreite hergibt
+– und **adaptiv skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst die
+Schrift verkleinert, dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts
+mehr, bleibt das Teil unbeschriftet. Große Teile behalten die 4-mm-Schrift mit
+voller Information.
 
 Die beiden Passlöcher erhalten mindestens den 3-fachen Lochdurchmesser als
 Zentrumsabstand (per `--hole-distance` änderbar), damit ein stabiler Materialsteg
