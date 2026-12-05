@@ -1,0 +1,122 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: cardboard-slicer\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: de\n"
+
+
+msgid "Could not load mesh geometry from {}."
+msgstr "Konnte keine Mesh-Geometrie aus {} laden."
+
+msgid "WARNING: mesh is not watertight – cut contours may be incomplete."
+msgstr "WARNUNG: Mesh ist nicht wasserdicht – Schnittkonturen könnten lückenhaft sein."
+
+msgid "Model loaded: {n} triangles, dimensions {x:.2f} x {y:.2f} x {z:.2f} mm"
+msgstr "Modell geladen: {n} Dreiecke, Abmessungen {x:.2f} x {y:.2f} x {z:.2f} mm"
+
+msgid "--scale and --height cannot be combined."
+msgstr "--scale und --height können nicht kombiniert werden."
+
+msgid "Model has no extent along Z – cannot scale to a target height."
+msgstr "Modell hat keine Ausdehnung in Z – Höhe kann nicht skaliert werden."
+
+msgid "Scaling to target height {h} mm (factor {f:.4f})"
+msgstr "Skaliere auf Zielhöhe {h} mm (Faktor {f:.4f})"
+
+msgid "Scaled by factor {f}"
+msgstr "Skaliert um Faktor {f}"
+
+msgid "  Layer {n}: empty (skipped)"
+msgstr "  Schicht {n}: leer (übersprungen)"
+
+msgid "{layers} layers, {parts} contour parts cut."
+msgstr "{layers} Schichten, {parts} Konturteile geschnitten."
+
+msgid "Part of layer {layer} ({w:.1f} x {h:.1f} mm) does not fit on the sheet ({uw:.1f} x {uh:.1f} mm usable). Increase the sheet size or scale the model."
+msgstr "Teil der Schicht {layer} ({w:.1f} x {h:.1f} mm) passt nicht auf den Bogen ({uw:.1f} x {uh:.1f} mm nutzbar). Bogengröße erhöhen oder Modell skalieren."
+
+msgid "Invalid value for {name}: '{value}' – expected #RRGGBB or a color name."
+msgstr "Ungültiger Wert für {name}: '{value}' – erwartet #RRGGBB oder Farbname."
+
+msgid "Slice a 3D model into lasercut layers for stacked cardboard construction."
+msgstr "3D-Modell in Lasercut-Schichten für Karton-Stapelbau zerlegen."
+
+msgid "Input file: STL, OBJ or PLY"
+msgstr "Eingabedatei: STL, OBJ oder PLY"
+
+msgid "Cardboard thickness / layer spacing in mm (default: 2)"
+msgstr "Kartondicke / Schichtabstand in mm (Standard: 2)"
+
+msgid "Output formats (default: dxf svg)"
+msgstr "Ausgabeformate (Standard: dxf svg)"
+
+msgid "Output directory (default: ./out)"
+msgstr "Ausgabeverzeichnis (Standard: ./out)"
+
+msgid "Sheet width in mm (default: 600)"
+msgstr "Breite des Kartonbogens in mm (Standard: 600)"
+
+msgid "Sheet height in mm (default: 400)"
+msgstr "Höhe des Kartonbogens in mm (Standard: 400)"
+
+msgid "Spacing between parts and to the sheet edge in mm (default: 5)"
+msgstr "Abstand zwischen Teilen und zum Rand in mm (Standard: 5)"
+
+msgid "Laser beam width in mm for kerf compensation (default: 0)"
+msgstr "Laserstrahlbreite in mm für Kerb-Kompensation (Standard: 0)"
+
+msgid "Scale the model uniformly (factor)"
+msgstr "Modell uniform skalieren (Faktor)"
+
+msgid "Scale the model to a target height in mm"
+msgstr "Modell auf Zielhöhe in mm skalieren"
+
+msgid "Engrave layer numbering on every part (default: on)"
+msgstr "Schicht-Nummerierung auf jeden Teil gravieren (Standard: an)"
+
+msgid "Number of registration holes for alignment dowels (0-2); placed at the position with the best coverage across all layers (default: 0)"
+msgstr "Anzahl Passlöcher für Ausrichtungs-Dowel (0-2); Position mit größter Abdeckung über alle Schichten (Standard: 0)"
+
+msgid "Diameter of the registration holes in mm (default: 4)"
+msgstr "Durchmesser der Passlöcher in mm (Standard: 4)"
+
+msgid "Minimum centre-to-centre distance between two registration holes in mm (default: 3x --hole-diameter)"
+msgstr "Mindestabstand der Löcher (Zentrum zu Zentrum) in mm (Standard: 3x --hole-diameter)"
+
+msgid "Color of the cut contours (#RRGGBB or a name like red/blue, default: red)"
+msgstr "Farbe der Schnittkonturen (#RRGGBB oder Name wie red/blue, Standard: red)"
+
+msgid "Color of the labels (#RRGGBB or a name, default: blue)"
+msgstr "Farbe der Beschriftung (#RRGGBB oder Name, Standard: blue)"
+
+msgid "Language for messages (default: auto = environment)"
+msgstr "Sprache für Ausgaben (Standard: auto = Umgebungsvariable)"
+
+msgid "--thickness must be greater than 0."
+msgstr "--thickness muss größer als 0 sein."
+
+msgid "--holes only accepts 0, 1 or 2."
+msgstr "--holes nur 0, 1 oder 2."
+
+msgid "No cut contours produced – is the model extended along Z?"
+msgstr "Keine Schnittkonturen erzeugt – ist das Modell entlang Z ausgedehnt?"
+
+msgid "WARNING: no position found for the registration holes that fits entirely into at least one layer – no holes cut."
+msgstr "WARNUNG: Keine Position für Passlöcher gefunden, die in mindestens einer Schicht vollständig Platz hat – keine Löcher geschnitten."
+
+msgid "Registration holes placed in {n} of {m} layers."
+msgstr "Passlöcher in {n} von {m} Schichten gesetzt."
+
+msgid "Note: {n} layers (mostly near the tip) have no room for the holes – align and glue these by hand during assembly."
+msgstr "Hinweis: {n} Schichten (v. a. nahe der Spitze) haben keinen Platz für die Löcher – diese beim Zusammenbau ausgerichtet kleben."
+
+msgid "{n} cardboard sheet(s) of {w} x {h} mm"
+msgstr "{n} Kartonbogen(n) à {w} x {h} mm"
+
+msgid "  {stem}: {n} parts (layers {a}–{b})"
+msgstr "  {stem}: {n} Teile (Schichten {a}–{b})"
+
+msgid "Done: output in {d}/"
+msgstr "Fertig: Ausgabe in {d}/"
