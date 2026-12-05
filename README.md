@@ -47,6 +47,8 @@ Es entstehen Dateien wie `out/bogen_01.dxf`, `out/bogen_01.svg`, `out/bogen_02.d
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
+| `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
+| `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
 
 ### Beispiele
 
@@ -93,6 +95,11 @@ Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
 |---|---|---|
 | Rot (`#FF0000`, DXF-Farbe 1) | Schnittkonturen und Passlöcher | Schneiden, volle Leistung |
 | Blau (`#0000FF`, DXF-Farbe 5) | Schicht-Beschriftung | Gravur/Markierung, niedrige Leistung |
+
+Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
+automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
+mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel), damit sie beim
+Ausschneiden nicht angeschnitten werden.
 
 In LightBurn/RDWorks/Trotec & Co. einfach eine Operation auf Rot und eine auf Blau
 legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT - ROT (schneiden)“
