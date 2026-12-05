@@ -82,8 +82,22 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2
    derselben Modellposition, und das Nesting dreht die Teile dann nicht mehr. Schichten,
    in die das Loch nicht passt (z. B. die Kegelspitze), werden gemeldet und müssen
    ausgerichtet geklebt werden.
-6. **Export** – DXF (Layer `CUT` rot, `LABEL` grün, Einheit mm) und SVG
-   (Gruppe `CUT` schwarz, `LABEL` rot, Maße in mm).
+6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
+   **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
+
+### Farbkonvention für Lasersoftware
+
+Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
+
+| Farbe | Inhalt | typische Operation |
+|---|---|---|
+| Rot (`#FF0000`, DXF-Farbe 1) | Schnittkonturen und Passlöcher | Schneiden, volle Leistung |
+| Blau (`#0000FF`, DXF-Farbe 5) | Schicht-Beschriftung | Gravur/Markierung, niedrige Leistung |
+
+In LightBurn/RDWorks/Trotec & Co. einfach eine Operation auf Rot und eine auf Blau
+legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT - ROT (schneiden)“
+und „LABEL - BLAU (gravieren)“; Software ohne Ebenen-Unterstützung liest nur die
+Farben. Für Textgravierung in der Lasersoftware ggf. *Objekt in Pfad* wandeln.
 
 ## Hinweise für den Zusammenschnitt
 

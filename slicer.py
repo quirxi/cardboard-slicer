@@ -245,7 +245,7 @@ def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool):
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
     doc.layers.add("CUT", color=1)
-    doc.layers.add("LABEL", color=3)
+    doc.layers.add("LABEL", color=5)
     for placed in sheet.parts:
         poly = placed.part.polygon
         _add_polygon_dxf(msp, poly, placed.x, placed.y)
@@ -277,8 +277,8 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
         f'width="{sheet_w}mm" height="{sheet_h}mm" '
         f'viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<title>Kartonbogen {sheet.index:02d}</title>',
-        '<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (schneiden)" '
-        'fill="none" stroke="black" stroke-width="0.2">',
+        '<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT - ROT (schneiden)" '
+        'fill="none" stroke="#FF0000" stroke-width="0.2">',
     ]
     for placed in sheet.parts:
         poly = placed.part.polygon
@@ -286,8 +286,9 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
     lines.append("</g>")
     if label:
         lines.append('<g id="LABEL" inkscape:groupmode="layer" '
-                     'inkscape:label="LABEL (gravieren)" fill="red" stroke="none" '
-                     'font-family="sans-serif" font-size="4" text-anchor="middle">')
+                     'inkscape:label="LABEL - BLAU (gravieren)" fill="#0000FF" '
+                     'stroke="none" font-family="sans-serif" font-size="4" '
+                     'text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
             cx, cy = poly.centroid.x + placed.x, poly.centroid.y + placed.y
