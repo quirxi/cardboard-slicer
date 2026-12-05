@@ -21,6 +21,7 @@ import numpy as np
 import trimesh
 from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
+from shapely.ops import polylabel
 
 MM = 1.0
 
@@ -240,19 +241,34 @@ def label_text(part: Part, thickness: float) -> str:
     return f"L{part.layer:02d} z={part.z:.1f}mm"
 
 
-def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool):
+def label_position(poly: Polygon) -> tuple[float, float]:
+    """Punkt mit maximalem Abstand zu Außenkontur und Löchern (Polylabel), damit
+    Beschriftungen nicht über Passlöcher oder die Kontur laufen."""
+    try:
+        p = polylabel(poly, 0.5)
+        if poly.covers(p):
+            return p.x, p.y
+    except (ValueError, TypeError):
+        pass
+    rp = poly.representative_point()
+    return rp.x, rp.y
+
+
+def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
+               cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
-    doc.layers.add("CUT", color=1)
-    doc.layers.add("LABEL", color=5)
+    doc.layers.add("CUT", color=hex_to_aci(cut_color))
+    doc.layers.add("LABEL", color=hex_to_aci(label_color))
     for placed in sheet.parts:
         poly = placed.part.polygon
         _add_polygon_dxf(msp, poly, placed.x, placed.y)
     if label:
         for placed in sheet.parts:
             poly = placed.part.polygon
-            cx, cy = poly.centroid.x + placed.x, poly.centroid.y + placed.y
+            lx, ly = label_position(poly)
+            cx, cy = lx + placed.x, ly + placed.y
             msp.add_text(
                 label_text(placed.part, thickness),
                 dxfattribs={"layer": "LABEL", "height": 4.0},
@@ -269,7 +285,8 @@ def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
 
 
 def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
-               thickness: float, label: bool):
+               thickness: float, label: bool,
+               cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -277,21 +294,22 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
         f'width="{sheet_w}mm" height="{sheet_h}mm" '
         f'viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<title>Kartonbogen {sheet.index:02d}</title>',
-        '<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT - ROT (schneiden)" '
-        'fill="none" stroke="#FF0000" stroke-width="0.2">',
+        f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (schneiden)" '
+        f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
     ]
     for placed in sheet.parts:
         poly = placed.part.polygon
         lines.append(_polygon_svg(poly, placed.x, placed.y))
     lines.append("</g>")
     if label:
-        lines.append('<g id="LABEL" inkscape:groupmode="layer" '
-                     'inkscape:label="LABEL - BLAU (gravieren)" fill="#0000FF" '
-                     'stroke="none" font-family="sans-serif" font-size="4" '
-                     'text-anchor="middle">')
+        lines.append(f'<g id="LABEL" inkscape:groupmode="layer" '
+                     f'inkscape:label="LABEL (gravieren)" fill="{label_color}" '
+                     f'stroke="none" font-family="sans-serif" font-size="4" '
+                     f'text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
-            cx, cy = poly.centroid.x + placed.x, poly.centroid.y + placed.y
+            lx, ly = label_position(poly)
+            cx, cy = lx + placed.x, ly + placed.y
             lines.append(
                 f'<text x="{cx:.2f}" y="{cy:.2f}">{label_text(placed.part, thickness)}</text>'
             )
@@ -311,6 +329,35 @@ def _polygon_svg(poly: Polygon, dx: float, dy: float) -> str:
     for ring in poly.interiors:
         d += " " + ring_path(ring)
     return f'<path d="{d}" fill-rule="evenodd"/>'
+
+
+def hex_to_aci(hex_color: str) -> int:
+    """Nächstgelegene DXF-Indexfarbe (ACI) zu einem Hex-Farbcode."""
+    rgb = tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    palette = {
+        1: (255, 0, 0), 2: (255, 255, 0), 3: (0, 255, 0), 4: (0, 255, 255),
+        5: (0, 0, 255), 6: (255, 0, 255), 7: (255, 255, 255),
+    }
+    return min(palette, key=lambda c: sum((a - b) ** 2 for a, b in zip(palette[c], rgb)))
+
+
+def normalize_color(value: str, name: str) -> str:
+    """Farbangaben akzeptieren: '#RRGGBB', 'RRGGBB' oder einfache Namen."""
+    names = {
+        "red": "#FF0000", "blue": "#0000FF", "green": "#00FF00", "black": "#000000",
+        "white": "#FFFFFF", "yellow": "#FFFF00", "cyan": "#00FFFF",
+        "magenta": "#FF00FF", "orange": "#FF7F00",
+    }
+    v = value.strip()
+    if v.lower() in names:
+        v = names[v.lower()]
+    if not v.startswith("#"):
+        v = "#" + v
+    if len(v) != 7 or any(c not in "0123456789abcdefABCDEF" for c in v[1:]):
+        raise SystemExit(
+            f"Ungültiger Wert für {name}: '{value}' – erwartet #RRGGBB oder Farbname."
+        )
+    return v.upper()
 
 
 def main(argv=None):
@@ -343,6 +390,11 @@ def main(argv=None):
                              "mit größter Abdeckung über alle Schichten (Standard: 0)")
     parser.add_argument("--hole-diameter", type=float, default=4.0,
                         help="Durchmesser der Passlöcher in mm (Standard: 4)")
+    parser.add_argument("--cut-color", type=str, default="#FF0000",
+                        help="Farbe der Schnittkonturen (#RRGGBB oder Name wie red/blue, "
+                             "Standard: red)")
+    parser.add_argument("--label-color", type=str, default="#0000FF",
+                        help="Farbe der Beschriftung (#RRGGBB oder Name, Standard: blue)")
     args = parser.parse_args(argv)
 
     if args.thickness <= 0:
@@ -380,14 +432,19 @@ def main(argv=None):
                   rotate=args.holes == 0)
     print(f"{len(sheets)} Kartonbogen(n) à {args.sheet_width} x {args.sheet_height} mm")
 
+    cut_color = normalize_color(args.cut_color, "--cut-color")
+    label_color = normalize_color(args.label_color, "--label-color")
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for sheet in sheets:
         stem = f"bogen_{sheet.index:02d}"
         if "dxf" in args.format:
-            export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label)
+            export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label,
+                       cut_color, label_color)
         if "svg" in args.format:
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
-                       args.sheet_height, args.thickness, args.label)
+                       args.sheet_height, args.thickness, args.label,
+                       cut_color, label_color)
         layers = [p.part.layer for p in sheet.parts]
         print(f"  {stem}: {len(sheet.parts)} Teile "
               f"(Schichten {min(layers)}–{max(layers)})")
