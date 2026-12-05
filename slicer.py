@@ -237,21 +237,32 @@ def subtract_holes(part_poly: Polygon, holes: list[Polygon]) -> Polygon:
     return result
 
 
-def label_text(part: Part, thickness: float) -> str:
-    return f"L{part.layer:02d} z={part.z:.1f}mm"
+def label_placement(poly: Polygon, part: Part, thickness: float
+                    ) -> tuple[str, float, float, float] | None:
+    """Label-Text, Schriftgröße und Position innerhalb des Teils wählen.
 
-
-def label_position(poly: Polygon) -> tuple[float, float]:
-    """Punkt mit maximalem Abstand zu Außenkontur und Löchern (Polylabel), damit
-    Beschriftungen nicht über Passlöcher oder die Kontur laufen."""
+    Der Text wird auf dem Punkt mit maximalem Abstand zu Kontur und Löchern
+    (Polylabel) platziert und in Schriftgröße/Inhalt so verkleinert, dass er
+    ins Teil passt. Gibt None zurück, wenn selbst die Kurzform nicht passt.
+    """
     try:
         p = polylabel(poly, 0.5)
-        if poly.covers(p):
-            return p.x, p.y
+        if not poly.covers(p):
+            p = poly.representative_point()
     except (ValueError, TypeError):
-        pass
-    rp = poly.representative_point()
-    return rp.x, rp.y
+        p = poly.representative_point()
+    clearance = p.distance(poly.boundary)
+    max_width = 1.6 * clearance
+    variants = [
+        (f"L{part.layer:02d} z={part.z:.1f}mm", 4.0),
+        (f"L{part.layer:02d}", 4.0),
+        (f"{part.layer}", 4.0),
+    ]
+    for text, max_fs in variants:
+        fs = min(max_fs, max_width / (len(text) * 0.62))
+        if fs >= 1.2:
+            return text, round(fs, 2), p.x, p.y
+    return None
 
 
 def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
@@ -267,11 +278,14 @@ def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
     if label:
         for placed in sheet.parts:
             poly = placed.part.polygon
-            lx, ly = label_position(poly)
+            placement = label_placement(poly, placed.part, thickness)
+            if placement is None:
+                continue
+            text, fs, lx, ly = placement
             cx, cy = lx + placed.x, ly + placed.y
             msp.add_text(
-                label_text(placed.part, thickness),
-                dxfattribs={"layer": "LABEL", "height": 4.0},
+                text,
+                dxfattribs={"layer": "LABEL", "height": fs},
             ).set_placement((cx, cy), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)
 
@@ -308,10 +322,13 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                      f'text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
-            lx, ly = label_position(poly)
+            placement = label_placement(poly, placed.part, thickness)
+            if placement is None:
+                continue
+            text, fs, lx, ly = placement
             cx, cy = lx + placed.x, ly + placed.y
             lines.append(
-                f'<text x="{cx:.2f}" y="{cy:.2f}">{label_text(placed.part, thickness)}</text>'
+                f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>'
             )
         lines.append("</g>")
     lines.append("</svg>")

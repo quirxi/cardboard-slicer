@@ -98,8 +98,10 @@ Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
 
 Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
 automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
-mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel), damit sie beim
-Ausschneiden nicht angeschnitten werden.
+mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel) und **adaptiv
+skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst die Schrift verkleinert,
+dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts mehr, bleibt das Teil
+unbeschriftet. Große Teile behalten die 4-mm-Schrift mit voller Information.
 
 In LightBurn/RDWorks/Trotec & Co. einfach eine Operation auf Rot und eine auf Blau
 legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT - ROT (schneiden)“
