@@ -247,18 +247,52 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     return sheets
 
 
+def parse_hole_positions(text: str) -> list[tuple[float, float]]:
+    """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
+    positions = []
+    for chunk in text.split(";"):
+        try:
+            x_s, y_s = [p.strip() for p in chunk.split(",")]
+            positions.append((float(x_s), float(y_s)))
+        except ValueError:
+            raise SystemExit(
+                _("Invalid --hole-position '{v}' – expected 'x,y' or 'x1,y1;x2,y2'")
+                .format(v=text))
+    if not 1 <= len(positions) <= 2:
+        raise SystemExit(
+            _("Invalid --hole-position '{v}' – expected 'x,y' or 'x1,y1;x2,y2'")
+            .format(v=text))
+    return positions
+
+
 def registration_holes(count: int, diameter: float, parts: list[Part],
-                       hole_distance: float | None = None
+                       hole_distance: float | None = None,
+                       positions: list[tuple[float, float]] | None = None
                        ) -> tuple[list[Polygon] | None, int]:
-    """Place registration holes in model coordinates at the position with the
-    best coverage across all layers. Two holes keep a centre-to-centre
-    distance of at least hole_distance (default: 3x the diameter). Returns
-    (holes or None, number of layers they fit into)."""
+    """Place registration holes in model coordinates. With positions given,
+    they are used directly (a single given position is mirrored for two
+    holes); otherwise the position with the best coverage across all layers
+    is searched. Two holes keep a centre-to-centre distance of at least
+    hole_distance (default: 3x the diameter). Returns (holes or None, number
+    of layers they fit into)."""
     if count <= 0 or diameter <= 0 or not parts:
         return None, 0
     r = diameter / 2.0
     rad = r + 0.5
     min_d = hole_distance if hole_distance and hole_distance > 0 else 3.0 * diameter
+
+    if positions:
+        if count == 1:
+            positions = positions[:1]
+        elif len(positions) == 1:
+            cx, cy = positions[0]
+            positions = [(cx, cy), (cx + min_d, cy)]
+        holes = [Point(x, y).buffer(r, resolution=32) for x, y in positions]
+        placed = sum(1 for part in parts
+                     if all(part.polygon.covers(h) for h in holes))
+        if placed == 0:
+            return None, 0
+        return holes, placed
 
     candidates = set()
     for part in parts:
@@ -515,6 +549,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hole-distance", type=float, default=None, metavar=_("MM"),
                         help=_("Minimum centre-to-centre distance between two "
                                "registration holes in mm (default: 3x --hole-diameter)"))
+    parser.add_argument("--hole-position", type=str, default=None, metavar=_("POS"),
+                        help=_("Manual registration hole position(s) in model "
+                               "coordinates as x,y; two positions separated by ';' "
+                               "(default: automatic placement)"))
     parser.add_argument("--cut-color", type=str, default="#FF0000", metavar=_("COLOR"),
                         help=_("Color of the cut contours (#RRGGBB or a name like "
                                "red/blue, default: red)"))
@@ -552,15 +590,24 @@ def main(argv=None):
     parts = apply_kerf(parts, args.kerf)
 
     holes = None
-    if args.holes:
+    positions = parse_hole_positions(args.hole_position) if args.hole_position else None
+    hole_count = args.holes if args.holes > 0 else (len(positions) if positions else 0)
+    if hole_count:
         holes, hole_parts = registration_holes(
-            args.holes, args.hole_diameter, parts, args.hole_distance)
+            hole_count, args.hole_diameter, parts, args.hole_distance, positions)
         if holes is None:
-            print(
-                _("WARNING: no position found for the registration holes that fits "
-                  "entirely into at least one layer – no holes cut."),
-                file=sys.stderr,
-            )
+            if positions:
+                print(
+                    _("WARNING: the requested hole position does not fit "
+                      "entirely into any layer – no holes cut."),
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    _("WARNING: no position found for the registration holes that fits "
+                      "entirely into at least one layer – no holes cut."),
+                    file=sys.stderr,
+                )
         else:
             parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes)) for p in parts]
             print(_("Registration holes placed in {n} of {m} layers.").format(
