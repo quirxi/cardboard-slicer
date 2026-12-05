@@ -47,6 +47,7 @@ Es entstehen Dateien wie `out/bogen_01.dxf`, `out/bogen_01.svg`, `out/bogen_02.d
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
+| `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
 
@@ -99,8 +100,14 @@ Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
 
 Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
 automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
-mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel), damit sie beim
-Ausschneiden nicht angeschnitten werden.
+mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel) und **adaptiv
+skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst die Schrift verkleinert,
+dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts mehr, bleibt das Teil
+unbeschriftet. Große Teile behalten die 4-mm-Schrift mit voller Information.
+
+Die beiden Passlöcher erhalten mindestens den 3-fachen Lochdurchmesser als
+Zentrumsabstand (per `--hole-distance` änderbar), damit ein stabiler Materialsteg
+zwischen ihnen bleibt.
 
 #### Farbangaben
 

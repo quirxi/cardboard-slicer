@@ -159,17 +159,19 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             cursor_x += w + margin
             continue
         if fits_row and not fits_shelf:
-            cursor_y += shelf_h + margin
+            cursor_y += (shelf_h + margin) if shelf_h > 0 else 0.0
             shelf_h = h
             cursor_x = margin
             if cursor_y + h + margin > sheet_h - margin:
                 new_sheet()
+                shelf_h = h
             minx, miny, _, _ = poly.bounds
             sheet.parts.append(Placed(part, cursor_x - minx, cursor_y - miny))
             cursor_x += w + margin
             continue
         if not fits_row and fits_shelf:
             new_sheet()
+            shelf_h = h
             minx, miny, _, _ = poly.bounds
             sheet.parts.append(Placed(part, cursor_x - minx, cursor_y - miny))
             cursor_x += w + margin
@@ -182,15 +184,18 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     return sheets
 
 
-def registration_holes(count: int, diameter: float,
-                       parts: list[Part]) -> tuple[list[Polygon] | None, int]:
+def registration_holes(count: int, diameter: float, parts: list[Part],
+                       hole_distance: float | None = None
+                       ) -> tuple[list[Polygon] | None, int]:
     """Passlöcher in Modellkoordinaten an der Position mit der größten Abdeckung
-    über alle Schichten platzieren. Gibt (Löcher oder None, Anzahl Teile, in die
-    sie passen) zurück."""
+    über alle Schichten platzieren. Zwei Löcher erhalten mindestens
+    hole_distance (Standard: 3x Durchmesser) Zentrumsabstand. Gibt (Löcher oder
+    None, Anzahl Teile, in die sie passen) zurück."""
     if count <= 0 or diameter <= 0 or not parts:
         return None, 0
     r = diameter / 2.0
     rad = r + 0.5
+    min_d = hole_distance if hole_distance and hole_distance > 0 else 3.0 * diameter
 
     candidates = set()
     for part in parts:
@@ -213,7 +218,8 @@ def registration_holes(count: int, diameter: float,
         positions = [(cx, cy)]
     else:
         best_pair = None
-        for d10 in range(20, 600, 5):
+        # d = Abstand des Lochzentrums von der Mitte; Zentrumsabstand der Löcher = 2*d
+        for d10 in range(int(min_d * 5), 600, 5):
             d = d10 / 10.0
             n = coverage(cx - d, cy) + coverage(cx + d, cy) - best_single
             if best_pair is None or n > best_pair[0] or (n == best_pair[0] and d > best_pair[1]):
@@ -237,21 +243,32 @@ def subtract_holes(part_poly: Polygon, holes: list[Polygon]) -> Polygon:
     return result
 
 
-def label_text(part: Part, thickness: float) -> str:
-    return f"L{part.layer:02d} z={part.z:.1f}mm"
+def label_placement(poly: Polygon, part: Part, thickness: float
+                    ) -> tuple[str, float, float, float] | None:
+    """Label-Text, Schriftgröße und Position innerhalb des Teils wählen.
 
-
-def label_position(poly: Polygon) -> tuple[float, float]:
-    """Punkt mit maximalem Abstand zu Außenkontur und Löchern (Polylabel), damit
-    Beschriftungen nicht über Passlöcher oder die Kontur laufen."""
+    Der Text wird auf dem Punkt mit maximalem Abstand zu Kontur und Löchern
+    (Polylabel) platziert und in Schriftgröße/Inhalt so verkleinert, dass er
+    ins Teil passt. Gibt None zurück, wenn selbst die Kurzform nicht passt.
+    """
     try:
         p = polylabel(poly, 0.5)
-        if poly.covers(p):
-            return p.x, p.y
+        if not poly.covers(p):
+            p = poly.representative_point()
     except (ValueError, TypeError):
-        pass
-    rp = poly.representative_point()
-    return rp.x, rp.y
+        p = poly.representative_point()
+    clearance = p.distance(poly.boundary)
+    max_width = 1.6 * clearance
+    variants = [
+        (f"L{part.layer:02d} z={part.z:.1f}mm", 4.0),
+        (f"L{part.layer:02d}", 4.0),
+        (f"{part.layer}", 4.0),
+    ]
+    for text, max_fs in variants:
+        fs = min(max_fs, max_width / (len(text) * 0.62))
+        if fs >= 1.2:
+            return text, round(fs, 2), p.x, p.y
+    return None
 
 
 def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
@@ -267,11 +284,14 @@ def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
     if label:
         for placed in sheet.parts:
             poly = placed.part.polygon
-            lx, ly = label_position(poly)
+            placement = label_placement(poly, placed.part, thickness)
+            if placement is None:
+                continue
+            text, fs, lx, ly = placement
             cx, cy = lx + placed.x, ly + placed.y
             msp.add_text(
-                label_text(placed.part, thickness),
-                dxfattribs={"layer": "LABEL", "height": 4.0},
+                text,
+                dxfattribs={"layer": "LABEL", "height": fs},
             ).set_placement((cx, cy), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)
 
@@ -308,10 +328,13 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                      f'text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
-            lx, ly = label_position(poly)
+            placement = label_placement(poly, placed.part, thickness)
+            if placement is None:
+                continue
+            text, fs, lx, ly = placement
             cx, cy = lx + placed.x, ly + placed.y
             lines.append(
-                f'<text x="{cx:.2f}" y="{cy:.2f}">{label_text(placed.part, thickness)}</text>'
+                f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>'
             )
         lines.append("</g>")
     lines.append("</svg>")
@@ -390,6 +413,9 @@ def main(argv=None):
                              "mit größter Abdeckung über alle Schichten (Standard: 0)")
     parser.add_argument("--hole-diameter", type=float, default=4.0,
                         help="Durchmesser der Passlöcher in mm (Standard: 4)")
+    parser.add_argument("--hole-distance", type=float, default=None,
+                        help="Mindestrandabstand (Zentrum zu Zentrum) zwischen zwei "
+                             "Passlöchern in mm (Standard: 3x --hole-diameter)")
     parser.add_argument("--cut-color", type=str, default="#FF0000",
                         help="Farbe der Schnittkonturen (#RRGGBB oder Name wie red/blue, "
                              "Standard: red)")
@@ -410,7 +436,8 @@ def main(argv=None):
 
     holes = None
     if args.holes:
-        holes, hole_parts = registration_holes(args.holes, args.hole_diameter, parts)
+        holes, hole_parts = registration_holes(
+            args.holes, args.hole_diameter, parts, args.hole_distance)
         if holes is None:
             print(
                 "WARNUNG: Keine Position für Passlöcher gefunden, die in mindestens "
