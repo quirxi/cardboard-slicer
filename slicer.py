@@ -187,7 +187,10 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     def place(part, poly, w, h):
         nonlocal cursor_x
         minx, _, _, maxy = poly.bounds
-        sheet.parts.append(Placed(part, cursor_x - minx, cursor_y - maxy))
+        # poly may be the 90deg-rotated variant - store it so exports use the
+        # same orientation the placement was computed for.
+        sheet.parts.append(Placed(Part(part.layer, part.z, poly),
+                                  cursor_x - minx, cursor_y - maxy))
         cursor_x += w + margin
 
     def next_row(h: float) -> bool:
@@ -551,7 +554,7 @@ def main(argv=None):
                 )
 
     sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin,
-                  rotate=args.holes == 0)
+                  rotate=True)
     print(_("{n} cardboard sheet(s) of {w} x {h} mm").format(
         n=len(sheets), w=args.sheet_width, h=args.sheet_height))
 
