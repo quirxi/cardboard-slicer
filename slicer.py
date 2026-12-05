@@ -19,9 +19,8 @@ from pathlib import Path
 import ezdxf
 import numpy as np
 import trimesh
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
-from shapely.ops import polylabel
 
 MM = 1.0
 
@@ -252,31 +251,55 @@ def subtract_holes(part_poly: Polygon, holes: list[Polygon]) -> Polygon:
     return result
 
 
+def _widest_segment(geom) -> tuple[float, float, float]:
+    """Längstes Segment einer horizontalen Schnittgeometrie:
+    (Länge, x-Mitte, y)."""
+    if geom.is_empty:
+        return 0.0, 0.0, 0.0
+    parts = getattr(geom, "geoms", [geom])
+    best = (0.0, 0.0, 0.0)
+    for g in parts:
+        if not isinstance(g, LineString) or len(g.coords) < 2:
+            continue
+        (x1, y1), (x2, y2) = g.coords[0], g.coords[-1]
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length > best[0]:
+            best = (length, (x1 + x2) / 2.0, y1)
+    return best
+
+
 def label_placement(poly: Polygon, part: Part, thickness: float
                     ) -> tuple[str, float, float, float] | None:
     """Label-Text, Schriftgröße und Position innerhalb des Teils wählen.
 
-    Der Text wird auf dem Punkt mit maximalem Abstand zu Kontur und Löchern
-    (Polylabel) platziert und in Schriftgröße/Inhalt so verkleinert, dass er
-    ins Teil passt. Gibt None zurück, wenn selbst die Kurzform nicht passt.
+    Das Label steht konsequent am oberen Rand des freien Bereichs (Passlöcher
+    und Kontur werden über Erosion berücksichtigt). Passt der volle Text nicht,
+    werden Schriftgröße reduziert und der Text gekürzt; passt nichts, wird kein
+    Label gesetzt.
     """
-    try:
-        p = polylabel(poly, 0.5)
-        if not poly.covers(p):
-            p = poly.representative_point()
-    except (ValueError, TypeError):
-        p = poly.representative_point()
-    clearance = p.distance(poly.boundary)
-    max_width = 1.6 * clearance
+    pad = 0.5
     variants = [
         (f"L{part.layer:02d} z={part.z:.1f}mm", 4.0),
         (f"L{part.layer:02d}", 4.0),
         (f"{part.layer}", 4.0),
     ]
     for text, max_fs in variants:
-        fs = min(max_fs, max_width / (len(text) * 0.62))
-        if fs >= 1.2:
-            return text, round(fs, 2), p.x, p.y
+        fs = max_fs
+        while fs >= 1.2:
+            half_h = fs / 2.0 + pad
+            band = poly.buffer(-half_h, join_style=2)
+            if not band.is_empty and band.area > 0:
+                minx, miny, maxx, maxy = band.bounds
+                need = len(text) * 0.62 * fs
+                y = maxy
+                step = max(0.25, (maxy - miny) / 40.0)
+                while y >= miny:
+                    length, cx, _ = _widest_segment(
+                        band.intersection(LineString([(minx, y), (maxx, y)])))
+                    if length >= need:
+                        return text, round(fs, 2), round(cx, 2), round(y, 2)
+                    y -= step
+            fs -= 0.25
     return None
 
 
