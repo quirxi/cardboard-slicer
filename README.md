@@ -10,9 +10,18 @@ entsteht.
 
 ## Installation
 
+Empfohlen ist eine virtuelle Umgebung (unter Arch/EndeavourOS zwingend, da das
+systemweite Python über PEP 668 geschützt ist):
+
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+Danach `python slicer.py …` mit aktivierter Umgebung verwenden. Alternativ
+funktionieren auch `pipx runpip`-basierte Setups oder conda – `--break-system-packages`
+sollte dagegen nicht verwendet werden.
 
 ## Nutzung
 
