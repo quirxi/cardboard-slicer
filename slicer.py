@@ -272,17 +272,21 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                thickness: float, label: bool):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{sheet_w}mm" height="{sheet_h}mm" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+        f'width="{sheet_w}mm" height="{sheet_h}mm" '
         f'viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<title>Kartonbogen {sheet.index:02d}</title>',
-        '<g id="CUT" fill="none" stroke="black" stroke-width="0.2">',
+        '<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (schneiden)" '
+        'fill="none" stroke="black" stroke-width="0.2">',
     ]
     for placed in sheet.parts:
         poly = placed.part.polygon
         lines.append(_polygon_svg(poly, placed.x, placed.y))
     lines.append("</g>")
     if label:
-        lines.append('<g id="LABEL" fill="red" stroke="none" '
+        lines.append('<g id="LABEL" inkscape:groupmode="layer" '
+                     'inkscape:label="LABEL (gravieren)" fill="red" stroke="none" '
                      'font-family="sans-serif" font-size="4" text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
