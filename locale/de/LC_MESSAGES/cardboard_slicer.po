@@ -158,3 +158,18 @@ msgstr "%(prog)s: Fehler: %(message)s"
 msgid "%(prog)s: error: %(message)s\n"
 msgstr "%(prog)s: Fehler: %(message)s\n"
 
+msgid "MM"
+msgstr "MM"
+
+msgid "DIR"
+msgstr "VERZEICHNIS"
+
+msgid "FACTOR"
+msgstr "FAKTOR"
+
+msgid "COUNT"
+msgstr "ANZAHL"
+
+msgid "COLOR"
+msgstr "FARBE"
+

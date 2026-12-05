@@ -463,39 +463,39 @@ def build_parser() -> argparse.ArgumentParser:
                       "cardboard construction.")
     )
     parser.add_argument("input", type=Path, help=_("Input file: STL, OBJ or PLY"))
-    parser.add_argument("--thickness", type=float, default=2.0,
+    parser.add_argument("--thickness", type=float, default=2.0, metavar=_("MM"),
                         help=_("Cardboard thickness / layer spacing in mm (default: 2)"))
     parser.add_argument("--format", nargs="+", choices=["dxf", "svg"], default=["dxf", "svg"],
                         help=_("Output formats (default: dxf svg)"))
-    parser.add_argument("--output-dir", type=Path, default=Path("out"),
+    parser.add_argument("--output-dir", type=Path, default=Path("out"), metavar=_("DIR"),
                         help=_("Output directory (default: ./out)"))
-    parser.add_argument("--sheet-width", type=float, default=600.0,
+    parser.add_argument("--sheet-width", type=float, default=600.0, metavar=_("MM"),
                         help=_("Sheet width in mm (default: 600)"))
-    parser.add_argument("--sheet-height", type=float, default=400.0,
+    parser.add_argument("--sheet-height", type=float, default=400.0, metavar=_("MM"),
                         help=_("Sheet height in mm (default: 400)"))
-    parser.add_argument("--margin", type=float, default=5.0,
+    parser.add_argument("--margin", type=float, default=5.0, metavar=_("MM"),
                         help=_("Spacing between parts and to the sheet edge in mm (default: 5)"))
-    parser.add_argument("--kerf", type=float, default=0.0,
+    parser.add_argument("--kerf", type=float, default=0.0, metavar=_("MM"),
                         help=_("Laser beam width in mm for kerf compensation (default: 0)"))
-    parser.add_argument("--scale", type=float, default=None,
+    parser.add_argument("--scale", type=float, default=None, metavar=_("FACTOR"),
                         help=_("Scale the model uniformly (factor)"))
-    parser.add_argument("--height", type=float, default=None,
+    parser.add_argument("--height", type=float, default=None, metavar=_("MM"),
                         help=_("Scale the model to a target height in mm"))
     parser.add_argument("--label", action=argparse.BooleanOptionalAction, default=True,
                         help=_("Engrave layer numbering on every part (default: on)"))
-    parser.add_argument("--holes", type=int, default=0,
+    parser.add_argument("--holes", type=int, default=0, metavar=_("COUNT"),
                         help=_("Number of registration holes for alignment dowels "
                                "(0-2); placed at the position with the best coverage "
                                "across all layers (default: 0)"))
-    parser.add_argument("--hole-diameter", type=float, default=4.0,
+    parser.add_argument("--hole-diameter", type=float, default=4.0, metavar=_("MM"),
                         help=_("Diameter of the registration holes in mm (default: 4)"))
-    parser.add_argument("--hole-distance", type=float, default=None,
+    parser.add_argument("--hole-distance", type=float, default=None, metavar=_("MM"),
                         help=_("Minimum centre-to-centre distance between two "
                                "registration holes in mm (default: 3x --hole-diameter)"))
-    parser.add_argument("--cut-color", type=str, default="#FF0000",
+    parser.add_argument("--cut-color", type=str, default="#FF0000", metavar=_("COLOR"),
                         help=_("Color of the cut contours (#RRGGBB or a name like "
                                "red/blue, default: red)"))
-    parser.add_argument("--label-color", type=str, default="#0000FF",
+    parser.add_argument("--label-color", type=str, default="#0000FF", metavar=_("COLOR"),
                         help=_("Color of the labels (#RRGGBB or a name, default: blue)"))
     parser.add_argument("--lang", type=str, default="auto", choices=["auto", "en", "de"],
                         help=_("Language for messages (default: auto = environment)"))
