@@ -1,0 +1,95 @@
+# Karton-Slicer – 3D-Modell in Lasercut-Schichten zerlegen
+
+Zerlegt ein 3D-Modell (STL, OBJ, PLY) in horizontale Schichten und exportiert die
+Schnittkonturen pro Kartonbogen als **DXF** und/oder **SVG** – bereit für LightBurn,
+InkScape, RDWorks, Trotec JobControl u. a.
+
+Die Schichten werden als **gestapelte Vollformen** geschnitten: Jede Scheibe wird
+flach aus Karton ausgeschnitten und übereinander geklebt, bis das komplette Objekt
+entsteht.
+
+## Installation
+
+```bash
+pip install -r requirements.txt
+```
+
+## Nutzung
+
+```bash
+python3 slicer.py modell.stl --thickness 2 --format dxf svg --output-dir out
+```
+
+Es entstehen Dateien wie `out/bogen_01.dxf`, `out/bogen_01.svg`, `out/bogen_02.dxf` …
+– ein Bogen pro Kartonplatte, bereits verteilte (genestete) Teile enthalten.
+
+### Wichtige Parameter
+
+| Parameter | Bedeutung | Standard |
+|---|---|---|
+| `--thickness` | Kartondicke = Schichtabstand in mm | `2.0` |
+| `--format` | `dxf`, `svg` oder beides | `dxf svg` |
+| `--output-dir` | Ausgabeverzeichnis | `./out` |
+| `--sheet-width` / `--sheet-height` | Bogenmaße in mm | `600 x 400` |
+| `--margin` | Abstand zwischen Teilen und zum Rand in mm | `5.0` |
+| `--kerf` | Laserstrahlbreite in mm; Konturen werden um die halbe Strahlbreite kompensiert | `0.0` |
+| `--scale` | Modell uniform skalieren (Faktor) | – |
+| `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
+| `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
+| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm) | `0` |
+| `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
+
+### Beispiele
+
+Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
+
+```bash
+python3 slicer.py kegel.stl --thickness 2 --height 150 --holes 2 --hole-diameter 4
+```
+
+Großes Modell auf mehreren 900 × 600-mm-Bogen, ohne Gravur-Beschriftung:
+
+```bash
+python3 slicer.py modell.obj --thickness 3 --sheet-width 900 --sheet-height 600 --no-label
+```
+
+Mit Kerf-Kompensation für einen 0,2-mm-Laserstrahl:
+
+```bash
+python3 slicer.py modell.ply --thickness 2 --kerf 0.2
+```
+
+## Funktionsweise
+
+1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
+2. **Schneiden** – pro Schicht ein Schnitt in der Mittenebene (`z_min + (i + 0.5) * Dicke`),
+   Ergebnis sind geschlossene Polygone mit Löchern (z. B. Durchbrüche).
+3. **Kerf-Kompensation** – optional: Konturen werden um `kerf / 2` nach außen gebuffert,
+   Außendimensionen bleiben nach dem Schnitt korrekt.
+4. **Nesting** – Shelf-Packen (größte Teile zuerst, ggf. 90° gedreht) auf die Bogenmaße;
+   passt ein Teil nicht, bricht das Programm mit klarer Meldung ab.
+5. **Passlöcher** – optional bis zu 2 Bohrungen an fester Position am Bogenrand; sie werden
+   nur in Teile geschnitten, die sie vollständig abdecken. So lassen sich die Stapel mit
+   Stäben ausrichten.
+6. **Export** – DXF (Layer `CUT` rot, `LABEL` grün, Einheit mm) und SVG
+   (Gruppe `CUT` schwarz, `LABEL` rot, Maße in mm).
+
+## Hinweise für den Zusammenschnitt
+
+- **Beschriftung** mit graviern/schwach schneiden (rote Layer/Gruppe als eigene Ebene
+  in der Lasersoftware mit niedriger Leistung).
+- **Passlöcher** nur sinnvoll, wenn alle Schichten die Lochposition abdecken – bei
+  schlanken Modellen eher kleben oder die Löcher weglassen.
+- Die Schichtform ist der Querschnitt in der **Mitte** jeder Kartondicke; bei stark
+  geneigten Flächen entsteht pro Schicht eine kleine Treppenabweichung (± Dicke/2 · tan α).
+- Modelle sollten **wasserdicht** sein („Make Manifold“/„3D-Print-Toolbox“ in Blender
+  oder `trimesh.repair`), sonst können Konturen fehlen.
+
+## Tests
+
+```bash
+python3 tests/make_test_models.py   # erzeugt tests/cone.stl/.obj/.ply und tests/sphere.stl
+python3 slicer.py tests/cone.stl --thickness 10 --output-dir out
+```
+
+Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
