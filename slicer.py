@@ -119,7 +119,13 @@ def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
             planar = section.to_2D()[0]
         except AttributeError:
             planar = section.to_planar()[0]
-        for polygon in planar.polygons_full:
+        try:
+            closed = planar.polygons_full
+        except ModuleNotFoundError as exc:
+            raise SystemExit(
+                _("trimesh needs the missing module '{mod}' for polygon handling – "
+                  "install it with: pip install {mod}").format(mod=exc.name))
+        for polygon in closed:
             parts.append(Part(layer=i + 1, z=z_mid, polygon=orient(polygon, 1.0)))
         if not planar.polygons_full:
             print(_("  Layer {n}: empty (skipped)").format(n=i + 1), file=sys.stderr)
