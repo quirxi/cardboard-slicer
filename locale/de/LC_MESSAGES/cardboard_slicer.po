@@ -173,3 +173,6 @@ msgstr "ANZAHL"
 msgid "COLOR"
 msgstr "FARBE"
 
+
+msgid "trimesh needs the missing module '{mod}' for polygon handling – install it with: pip install {mod}"
+msgstr "trimesh benötigt das fehlende Modul '{mod}' für die Polygonverarbeitung – installiere es mit: pip install {mod}"
