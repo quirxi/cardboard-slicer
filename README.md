@@ -86,7 +86,9 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
    program aborts with a clear message.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
    with the best coverage across all layers; they therefore sit at the same model
-   position in every covered part, and nesting no longer rotates the parts. Layers
+   position in every covered part. Parts may still be rotated on the sheet for a
+   denser packing – during assembly each part is aligned by sliding it onto the
+   dowels. Layers
    where the hole does not fit (e.g. the cone tip) are reported and must be aligned
    by hand when gluing.
 6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:

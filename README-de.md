@@ -87,7 +87,8 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
    Programm mit klarer Meldung ab.
 5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
    größten Abdeckung über alle Schichten; sie liegen damit in jedem bedeckten Teil an
-   derselben Modellposition, und das Nesting dreht die Teile dann nicht mehr. Schichten,
+   derselben Modellposition. Für ein dichteres Packing dürfen Teile auf dem Bogen
+   gedreht werden – beim Zusammenbau richten sie sich über die Dowels aus. Schichten,
    in die das Loch nicht passt (z. B. die Kegelspitze), werden gemeldet und müssen
    ausgerichtet geklebt werden.
 6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
