@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import gettext
 import math
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -122,9 +123,13 @@ def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
         try:
             closed = planar.polygons_full
         except ModuleNotFoundError as exc:
+            # trimesh raises this manually, so exc.name may be unset – fall
+            # back to parsing the message ("No module named 'xyz'").
+            m = re.search(r"No module named '([^']+)'", str(exc))
+            mod = m.group(1) if m else (getattr(exc, "name", None) or "rtree")
             raise SystemExit(
                 _("trimesh needs the missing module '{mod}' for polygon handling – "
-                  "install it with: pip install {mod}").format(mod=exc.name))
+                  "install it with: pip install {mod}").format(mod=mod))
         for polygon in closed:
             parts.append(Part(layer=i + 1, z=z_mid, polygon=orient(polygon, 1.0)))
         if not planar.polygons_full:
