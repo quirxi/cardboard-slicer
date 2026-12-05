@@ -497,9 +497,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _detect_lang(argv: list[str]) -> str:
+    """Read --lang from argv before parsing so --help is already translated."""
+    for i, arg in enumerate(argv):
+        if arg == "--lang" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--lang="):
+            return arg.split("=", 1)[1]
+    return "auto"
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    setup_i18n(_detect_lang(argv))
     args = build_parser().parse_args(argv)
-    setup_i18n(args.lang)
 
     if args.thickness <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))
