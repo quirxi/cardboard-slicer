@@ -1,17 +1,19 @@
-# Karton-Slicer – 3D-Modell in Lasercut-Schichten zerlegen
+# Cardboard Slicer – slice a 3D model into lasercut layers
 
-Zerlegt ein 3D-Modell (STL, OBJ, PLY) in horizontale Schichten und exportiert die
-Schnittkonturen pro Kartonbogen als **DXF** und/oder **SVG** – bereit für LightBurn,
-InkScape, RDWorks, Trotec JobControl u. a.
+Slices a 3D model (STL, OBJ, PLY) into horizontal layers and exports the cut
+contours per cardboard sheet as **DXF** and/or **SVG** – ready for LightBurn,
+Inkscape, RDWorks, Trotec JobControl and others.
 
-Die Schichten werden als **gestapelte Vollformen** geschnitten: Jede Scheibe wird
-flach aus Karton ausgeschnitten und übereinander geklebt, bis das komplette Objekt
-entsteht.
+The layers are cut as **stacked solid shapes**: every disc is cut flat from
+cardboard and glued on top of the previous one until the complete object is
+built.
+
+A German version of this document is available in [README-de.md](README-de.md).
 
 ## Installation
 
-Empfohlen ist eine virtuelle Umgebung (unter Arch/EndeavourOS zwingend, da das
-systemweite Python über PEP 668 geschützt ist):
+A virtual environment is recommended (mandatory on Arch/EndeavourOS, since the
+system Python is protected by PEP 668):
 
 ```bash
 python -m venv .venv
@@ -19,137 +21,152 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Danach `python slicer.py …` mit aktivierter Umgebung verwenden. Alternativ
-funktionieren auch `pipx runpip`-basierte Setups oder conda – `--break-system-packages`
-sollte dagegen nicht verwendet werden.
+Then run `python slicer.py …` inside the activated environment. `pipx`-based
+setups or conda work as well – do **not** use `--break-system-packages`.
 
-## Nutzung
+## Usage
 
 ```bash
-python3 slicer.py modell.stl --thickness 2 --format dxf svg --output-dir out
+python3 slicer.py model.stl --thickness 2 --format dxf svg --output-dir out
 ```
 
-Es entstehen Dateien wie `out/bogen_01.dxf`, `out/bogen_01.svg`, `out/bogen_02.dxf` …
-– ein Bogen pro Kartonplatte, bereits verteilte (genestete) Teile enthalten.
+This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dxf`
+… – one file pair per cardboard sheet, with the parts already nested.
 
-### Wichtige Parameter
+### Important parameters
 
-| Parameter | Bedeutung | Standard |
+| Parameter | Meaning | Default |
 |---|---|---|
-| `--thickness` | Kartondicke = Schichtabstand in mm | `2.0` |
-| `--format` | `dxf`, `svg` oder beides | `dxf svg` |
-| `--output-dir` | Ausgabeverzeichnis | `./out` |
-| `--sheet-width` / `--sheet-height` | Bogenmaße in mm | `600 x 400` |
-| `--margin` | Abstand zwischen Teilen und zum Rand in mm | `5.0` |
-| `--kerf` | Laserstrahlbreite in mm; Konturen werden um die halbe Strahlbreite kompensiert | `0.0` |
-| `--scale` | Modell uniform skalieren (Faktor) | – |
-| `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
-| `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
-| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
-| `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
-| `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
-| `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
-| `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
+| `--thickness` | Cardboard thickness = layer spacing in mm | `2.0` |
+| `--format` | `dxf`, `svg` or both | `dxf svg` |
+| `--output-dir` | Output directory | `./out` |
+| `--sheet-width` / `--sheet-height` | Sheet size in mm | `600 x 400` |
+| `--margin` | Spacing between parts and to the sheet edge in mm | `5.0` |
+| `--kerf` | Laser beam width in mm; contours are offset by half the beam width | `0.0` |
+| `--scale` | Scale the model uniformly (factor) | – |
+| `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
+| `--label` / `--no-label` | Write layer number + z height on every part | on |
+| `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position with the best coverage across all layers | `0` |
+| `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
+| `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |
+| `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
+| `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
+| `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
 
-### Beispiele
+### Examples
 
-Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
-
-```bash
-python3 slicer.py kegel.stl --thickness 2 --height 150 --holes 2 --hole-diameter 4
-```
-
-Großes Modell auf mehreren 900 × 600-mm-Bogen, ohne Gravur-Beschriftung:
+Cone from 2 mm cardboard, scaled to 150 mm height, with registration holes:
 
 ```bash
-python3 slicer.py modell.obj --thickness 3 --sheet-width 900 --sheet-height 600 --no-label
+python3 slicer.py cone.stl --thickness 2 --height 150 --holes 2 --hole-diameter 4
 ```
 
-Mit Kerf-Kompensation für einen 0,2-mm-Laserstrahl und eigenen Farben
-(Hex-Werte in Anführungszeichen, da `#` in der Shell einen Kommentar einleitet):
+Large model across multiple 900 × 600 mm sheets, without engraved labels:
 
 ```bash
-python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --label-color orange
+python3 slicer.py model.obj --thickness 3 --sheet-width 900 --sheet-height 600 --no-label
 ```
 
-## Funktionsweise
+With kerf compensation for a 0.2 mm laser beam and custom colors
+(hex values in quotes, because `#` starts a shell comment):
 
-1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
-2. **Schneiden** – pro Schicht ein Schnitt in der Mittenebene (`z_min + (i + 0.5) * Dicke`),
-   Ergebnis sind geschlossene Polygone mit Löchern (z. B. Durchbrüche).
-3. **Kerf-Kompensation** – optional: Konturen werden um `kerf / 2` nach außen gebuffert,
-   Außendimensionen bleiben nach dem Schnitt korrekt.
-4. **Nesting** – Shelf-Packen (größte Teile zuerst, ggf. 90° gedreht) auf die Bogenmaße;
-   passt ein Teil nicht, bricht das Programm mit klarer Meldung ab.
-5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
-   größten Abdeckung über alle Schichten; sie liegen damit in jedem bedeckten Teil an
-   derselben Modellposition, und das Nesting dreht die Teile dann nicht mehr. Schichten,
-   in die das Loch nicht passt (z. B. die Kegelspitze), werden gemeldet und müssen
-   ausgerichtet geklebt werden.
-6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
-   **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
+```bash
+python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --label-color orange
+```
 
-### Farbkonvention für Lasersoftware
+## How it works
 
-Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
+1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
+2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
+   the result is closed polygons with holes (e.g. through-openings).
+3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
+   keeping the outer dimensions correct after cutting.
+4. **Nesting** – shelf packing (largest parts first, rotated 90° if needed) across
+   the sheets, filling from the top edge downwards; if a part does not fit, the
+   program aborts with a clear message.
+5. **Registration holes** – optional 1–2 holes in model coordinates at the position
+   with the best coverage across all layers; they therefore sit at the same model
+   position in every covered part, and nesting no longer rotates the parts. Layers
+   where the hole does not fit (e.g. the cone tip) are reported and must be aligned
+   by hand when gluing.
+6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
+   **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
 
-| Farbe | Inhalt | typische Operation |
+### Color convention for laser software
+
+Assignment is done via colors, so it works independently of the software:
+
+| Color | Content | typical operation |
 |---|---|---|
-| Rot (`#FF0000`, DXF-Farbe 1) | Schnittkonturen und Passlöcher | Schneiden, volle Leistung |
-| Blau (`#0000FF`, DXF-Farbe 5) | Schicht-Beschriftung | Gravur/Markierung, niedrige Leistung |
+| Red (`#FF0000`, DXF color 1) | Cut contours and registration holes | Cut, full power |
+| Blue (`#0000FF`, DXF color 5) | Layer labels | Engrave/mark, low power |
 
-Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
-automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem am Punkt
-mit maximalem Abstand zu Kontur und Passlöchern platziert (Polylabel) und **adaptiv
-skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst die Schrift verkleinert,
-dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts mehr, bleibt das Teil
-unbeschriftet. Große Teile behalten die 4-mm-Schrift mit voller Information.
+The colors can be changed via `--cut-color` / `--label-color` (DXF automatically
+receives the closest indexed color). Labels are also placed **at the top** of each
+part – above the registration holes wherever the remaining area fits the text –
+and are **adaptive**: if “L47 z=93.0mm” does not fit, the font is shrunk first,
+then shortened to “L47” or just the number; if nothing fits, the part stays
+unlabelled. Large parts keep the 4 mm font with full information.
 
-Die beiden Passlöcher erhalten mindestens den 3-fachen Lochdurchmesser als
-Zentrumsabstand (per `--hole-distance` änderbar), damit ein stabiler Materialsteg
-zwischen ihnen bleibt.
+The two registration holes keep a centre-to-centre distance of at least 3× the
+hole diameter (changeable via `--hole-distance`) so that a stable material bridge
+remains between them.
 
-#### Farbangaben
+#### Color values
 
-Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Namen:
+Both parameters accept hex codes (`#RRGGBB`, hash optional) and simple names:
 `red`, `blue`, `green`, `black`, `white`, `yellow`, `cyan`, `magenta`, `orange`.
 
-**Achtung (bash/zsh):** Eine führende Raute leitet in der Shell einen Kommentar ein –
-`--cut-color #00FF00` schluckt das Argument („expected one argument“). Deshalb in
-Anführungszeichen setzen oder die Raute weglassen:
+**Caution (bash/zsh):** a leading hash starts a shell comment –
+`--cut-color #00FF00` swallows the argument (“expected one argument”). Therefore
+quote it or drop the hash:
 
 ```bash
 python3 slicer.py tests/cone.stl --thickness 2 --height 150 --holes 2 \
-    --cut-color '#00FF00' --label-color orange    # korrekt
-python3 slicer.py tests/cone.stl --cut-color green --label-color orange  # auch korrekt
-python3 slicer.py tests/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar
+    --cut-color '#00FF00' --label-color orange    # correct
+python3 slicer.py tests/cone.stl --cut-color green --label-color orange  # also correct
+python3 slicer.py tests/cone.stl --cut-color #00FF00  # TRAP: bash comment
 ```
 
-Für die Zuordnung in der Lasersoftware zwei klar getrennte Farben wählen (z. B. grün
-fürs Schneiden und orange fürs Gravur-Layer).
+Pick two clearly separated colors for the assignment in the laser software
+(e.g. green for cutting and orange for the engraving layer).
 
-In LightBurn/RDWorks/Trotec & Co. einfach eine Operation auf Rot und eine auf Blau
-legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT - ROT (schneiden)“
-und „LABEL - BLAU (gravieren)“; Software ohne Ebenen-Unterstützung liest nur die
-Farben. Für Textgravierung in der Lasersoftware ggf. *Objekt in Pfad* wandeln.
+In LightBurn/RDWorks/Trotec & co. simply assign one operation to red and one to
+blue. In Inkscape both additionally appear as layers “CUT (cut)” and
+“LABEL (engrave)”; software without layer support only reads the colors. For text
+engraving in the laser software, convert text to paths (*Object to Path*) if
+needed.
 
-## Hinweise für den Zusammenschnitt
+## Cutting notes
 
-- **Beschriftung** mit graviern/schwach schneiden (rote Layer/Gruppe als eigene Ebene
-  in der Lasersoftware mit niedriger Leistung).
-- **Passlöcher** werden nur in Schichten geschnitten, in die sie vollständig passen;
-  der Rest wird über die gelochten Schichten ausgerichtet und geklebt. Bei sehr schlanken
-  Modellen (schmale Spitze) lohnt ein kleinerer `--hole-diameter`.
-- Die Schichtform ist der Querschnitt in der **Mitte** jeder Kartondicke; bei stark
-  geneigten Flächen entsteht pro Schicht eine kleine Treppenabweichung (± Dicke/2 · tan α).
-- Modelle sollten **wasserdicht** sein („Make Manifold“/„3D-Print-Toolbox“ in Blender
-  oder `trimesh.repair`), sonst können Konturen fehlen.
+- **Labels**: engrave or cut with low power (treat the blue layer/group as its own
+  layer with low power in the laser software).
+- **Registration holes** are only cut in layers where they fit completely; the
+  rest is aligned using the holed layers and glued. For very slender models
+  (narrow tip) a smaller `--hole-diameter` helps.
+- The layer shape is the cross-section at the **middle** of each cardboard
+  thickness; on strongly sloped surfaces each layer has a small staircase
+  deviation (± thickness/2 · tan α).
+- Models should be **watertight** (“Make Manifold” / “3D-Print Toolbox” in Blender
+  or `trimesh.repair`), otherwise contours may be missing.
+
+## Translations (i18n)
+
+Messages use gettext. The source language is English; the German catalog lives in
+`locale/de/LC_MESSAGES/cardboard_slicer.po` (plus the compiled `.mo`). The
+language is picked automatically from the environment (`LANGUAGE`/`LC_ALL`/`LANG`)
+or forced with `--lang en|de`. After editing the `.po` file, recompile the
+catalog with:
+
+```bash
+msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardboard_slicer.po
+```
 
 ## Tests
 
 ```bash
-python3 tests/make_test_models.py   # erzeugt tests/cone.stl/.obj/.ply und tests/sphere.stl
+python3 tests/make_test_models.py   # creates tests/cone.stl/.obj/.ply and tests/sphere.stl
 python3 slicer.py tests/cone.stl --thickness 10 --output-dir out
 ```
 
-Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
+The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
