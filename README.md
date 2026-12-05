@@ -122,10 +122,10 @@ Both parameters accept hex codes (`#RRGGBB`, hash optional) and simple names:
 quote it or drop the hash:
 
 ```bash
-python3 slicer.py tests/cone.stl --thickness 2 --height 150 --holes 2 \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes 2 \
     --cut-color '#00FF00' --label-color orange    # correct
-python3 slicer.py tests/cone.stl --cut-color green --label-color orange  # also correct
-python3 slicer.py tests/cone.stl --cut-color #00FF00  # TRAP: bash comment
+python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # also correct
+python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # TRAP: bash comment
 ```
 
 Pick two clearly separated colors for the assignment in the laser software
@@ -165,8 +165,8 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ## Tests
 
 ```bash
-python3 tests/make_test_models.py   # creates tests/cone.stl/.obj/.ply and tests/sphere.stl
-python3 slicer.py tests/cone.stl --thickness 10 --output-dir out
+python3 tests/cone/make_test_models.py   # creates tests/cone/cone.stl/.obj/.ply and tests/sphere.stl
+python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
