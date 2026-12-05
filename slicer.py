@@ -19,7 +19,7 @@ from pathlib import Path
 import ezdxf
 import numpy as np
 import trimesh
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
 MM = 1.0
@@ -112,13 +112,14 @@ def bbox(poly: Polygon) -> tuple[float, float]:
     return maxx - minx, maxy - miny
 
 
-def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float) -> list[Sheet]:
+def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
+         rotate: bool = True) -> list[Sheet]:
     """Einfaches Shelf-Packen: Teile sortiert nach Höhe in Reihen ablegen."""
     entries = []
     for part in parts:
         poly = part.polygon
         w, h = bbox(poly)
-        if h > w:
+        if rotate and h > w:
             poly = Polygon([(p[1], -p[0]) for p in poly.exterior.coords],
                            [[(p[1], -p[0]) for p in r.coords] for r in poly.interiors])
             poly = orient(poly, 1.0)
@@ -180,16 +181,51 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float) -> li
     return sheets
 
 
-def registration_holes(count: int, diameter: float, sheet_w: float, sheet_h: float,
-                       margin: float) -> list[Polygon]:
-    if count <= 0 or diameter <= 0:
-        return []
+def registration_holes(count: int, diameter: float,
+                       parts: list[Part]) -> tuple[list[Polygon] | None, int]:
+    """Passlöcher in Modellkoordinaten an der Position mit der größten Abdeckung
+    über alle Schichten platzieren. Gibt (Löcher oder None, Anzahl Teile, in die
+    sie passen) zurück."""
+    if count <= 0 or diameter <= 0 or not parts:
+        return None, 0
     r = diameter / 2.0
-    inset = margin + 10.0
-    positions = [(inset, sheet_h - inset), (sheet_w - inset, sheet_h - inset)][:count]
-    return [Polygon([(cx - r, cy - r), (cx + r, cy - r),
-                     (cx + r, cy + r), (cx - r, cy + r)]).buffer(0)
-            for cx, cy in positions]
+    rad = r + 0.5
+
+    candidates = set()
+    for part in parts:
+        poly = part.polygon
+        c = poly.centroid
+        candidates.add((round(c.x, 1), round(c.y, 1)))
+        for x, y in poly.exterior.coords:
+            candidates.add((round(x, 1), round(y, 1)))
+
+    def coverage(x: float, y: float) -> int:
+        zone = Point(x, y).buffer(rad, resolution=16)
+        return sum(1 for p in parts if p.polygon.covers(zone))
+
+    best_single = max(coverage(x, y) for x, y in candidates)
+    if best_single == 0:
+        return None, 0
+    cx, cy = max(candidates, key=lambda pt: coverage(*pt))
+
+    if count == 1:
+        positions = [(cx, cy)]
+    else:
+        best_pair = None
+        for d10 in range(20, 600, 5):
+            d = d10 / 10.0
+            n = coverage(cx - d, cy) + coverage(cx + d, cy) - best_single
+            if best_pair is None or n > best_pair[0] or (n == best_pair[0] and d > best_pair[1]):
+                best_pair = (n, d)
+        _, d = best_pair
+        positions = [(cx - d, cy), (cx + d, cy)]
+
+    holes = [Point(x, y).buffer(r, resolution=32) for x, y in positions]
+    placed = sum(1 for part in parts
+                 if all(part.polygon.covers(h) for h in holes))
+    if placed == 0:
+        return None, 0
+    return holes, placed
 
 
 def subtract_holes(part_poly: Polygon, holes: list[Polygon]) -> Polygon:
@@ -209,7 +245,7 @@ def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool):
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
     doc.layers.add("CUT", color=1)
-    doc.layers.add("LABEL", color=3)
+    doc.layers.add("LABEL", color=5)
     for placed in sheet.parts:
         poly = placed.part.polygon
         _add_polygon_dxf(msp, poly, placed.x, placed.y)
@@ -236,18 +272,23 @@ def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                thickness: float, label: bool):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{sheet_w}mm" height="{sheet_h}mm" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+        f'width="{sheet_w}mm" height="{sheet_h}mm" '
         f'viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<title>Kartonbogen {sheet.index:02d}</title>',
-        '<g id="CUT" fill="none" stroke="black" stroke-width="0.2">',
+        '<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT - ROT (schneiden)" '
+        'fill="none" stroke="#FF0000" stroke-width="0.2">',
     ]
     for placed in sheet.parts:
         poly = placed.part.polygon
         lines.append(_polygon_svg(poly, placed.x, placed.y))
     lines.append("</g>")
     if label:
-        lines.append('<g id="LABEL" fill="red" stroke="none" '
-                     'font-family="sans-serif" font-size="4" text-anchor="middle">')
+        lines.append('<g id="LABEL" inkscape:groupmode="layer" '
+                     'inkscape:label="LABEL - BLAU (gravieren)" fill="#0000FF" '
+                     'stroke="none" font-family="sans-serif" font-size="4" '
+                     'text-anchor="middle">')
         for placed in sheet.parts:
             poly = placed.part.polygon
             cx, cy = poly.centroid.x + placed.x, poly.centroid.y + placed.y
@@ -298,8 +339,8 @@ def main(argv=None):
     parser.add_argument("--label", action=argparse.BooleanOptionalAction, default=True,
                         help="Schicht-Nummerierung auf jeden Teil gravieren (Standard: an)")
     parser.add_argument("--holes", type=int, default=0,
-                        help="Anzahl Passloch-Bohrungen pro Bogen für Ausrichtungs-Dowel "
-                             "(0-2, Standard: 0)")
+                        help="Anzahl Passlöcher für Ausrichtungs-Dowel (0-2); Position "
+                             "mit größter Abdeckung über alle Schichten (Standard: 0)")
     parser.add_argument("--hole-diameter", type=float, default=4.0,
                         help="Durchmesser der Passlöcher in mm (Standard: 4)")
     args = parser.parse_args(argv)
@@ -315,16 +356,32 @@ def main(argv=None):
         raise SystemExit("Keine Schnittkonturen erzeugt – ist das Modell entlang Z ausgedehnt?")
     parts = apply_kerf(parts, args.kerf)
 
-    sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin)
+    holes = None
+    if args.holes:
+        holes, hole_parts = registration_holes(args.holes, args.hole_diameter, parts)
+        if holes is None:
+            print(
+                "WARNUNG: Keine Position für Passlöcher gefunden, die in mindestens "
+                "einer Schicht vollständig Platz hat – keine Löcher geschnitten.",
+                file=sys.stderr,
+            )
+        else:
+            parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes)) for p in parts]
+            print(f"Passlöcher in {hole_parts} von {len(parts)} Schichten gesetzt.")
+            if hole_parts < len(parts):
+                print(
+                    f"Hinweis: {len(parts) - hole_parts} Schichten (v. a. nahe der "
+                    "Spitze) haben keinen Platz für die Löcher – diese beim "
+                    "Zusammenbau ausgerichtet kleben.",
+                    file=sys.stderr,
+                )
+
+    sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin,
+                  rotate=args.holes == 0)
     print(f"{len(sheets)} Kartonbogen(n) à {args.sheet_width} x {args.sheet_height} mm")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    holes = registration_holes(args.holes, args.hole_diameter, args.sheet_width,
-                               args.sheet_height, args.margin)
     for sheet in sheets:
-        if holes:
-            for placed in sheet.parts:
-                placed.part.polygon = subtract_holes(placed.part.polygon, holes)
         stem = f"bogen_{sheet.index:02d}"
         if "dxf" in args.format:
             export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label)
