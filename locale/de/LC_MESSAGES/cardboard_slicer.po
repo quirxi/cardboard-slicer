@@ -120,3 +120,41 @@ msgstr "  {stem}: {n} Teile (Schichten {a}–{b})"
 
 msgid "Done: output in {d}/"
 msgstr "Fertig: Ausgabe in {d}/"
+msgid "usage: "
+msgstr "Aufruf: "
+
+msgid "positional arguments"
+msgstr "Positionale Argumente"
+
+msgid "options"
+msgstr "Optionen"
+
+msgid "show this help message and exit"
+msgstr "Diese Hilfe anzeigen und beenden"
+
+msgid "expected one argument"
+msgstr "genau ein Argument erwartet"
+
+msgid "expected at least one argument"
+msgstr "mindestens ein Argument erwartet"
+
+msgid "expected at most one argument"
+msgstr "höchstens ein Argument erwartet"
+
+msgid "unrecognized arguments: %s"
+msgstr "Unbekannte Argumente: %s"
+
+msgid "the following arguments are required: %s"
+msgstr "Die folgenden Argumente sind erforderlich: %s"
+
+msgid "invalid choice: %r (choose from %s)"
+msgstr "Ungültige Auswahl: %r (gültig: %s)"
+
+msgid "one of the arguments %s is required"
+msgstr "eines der Argumente %s ist erforderlich"
+
+msgid "%(prog)s: error: %(message)s"
+msgstr "%(prog)s: Fehler: %(message)s"
+msgid "%(prog)s: error: %(message)s\n"
+msgstr "%(prog)s: Fehler: %(message)s\n"
+

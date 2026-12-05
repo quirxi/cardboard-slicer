@@ -48,6 +48,11 @@ def setup_i18n(lang: str | None = None) -> None:
         translator = gettext.translation(
             DOMAIN, LOCALE_DIR, languages=[lang], fallback=True)
     _ = translator.gettext
+    # argparse carries its own hardcoded strings ("usage: ", "options", ...).
+    # Route them through the same catalog so --help and error messages are
+    # fully translated.
+    argparse._ = _
+    argparse.ngettext = translator.ngettext
 
 
 @dataclass
