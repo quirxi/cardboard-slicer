@@ -45,7 +45,7 @@ Es entstehen Dateien wie `out/bogen_01.dxf`, `out/bogen_01.svg`, `out/bogen_02.d
 | `--scale` | Modell uniform skalieren (Faktor) | – |
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
-| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm) | `0` |
+| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 
 ### Beispiele
@@ -77,9 +77,11 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2
    Außendimensionen bleiben nach dem Schnitt korrekt.
 4. **Nesting** – Shelf-Packen (größte Teile zuerst, ggf. 90° gedreht) auf die Bogenmaße;
    passt ein Teil nicht, bricht das Programm mit klarer Meldung ab.
-5. **Passlöcher** – optional bis zu 2 Bohrungen an fester Position am Bogenrand; sie werden
-   nur in Teile geschnitten, die sie vollständig abdecken. So lassen sich die Stapel mit
-   Stäben ausrichten.
+5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
+   größten Abdeckung über alle Schichten; sie liegen damit in jedem bedeckten Teil an
+   derselben Modellposition, und das Nesting dreht die Teile dann nicht mehr. Schichten,
+   in die das Loch nicht passt (z. B. die Kegelspitze), werden gemeldet und müssen
+   ausgerichtet geklebt werden.
 6. **Export** – DXF (Layer `CUT` rot, `LABEL` grün, Einheit mm) und SVG
    (Gruppe `CUT` schwarz, `LABEL` rot, Maße in mm).
 
@@ -87,8 +89,9 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2
 
 - **Beschriftung** mit graviern/schwach schneiden (rote Layer/Gruppe als eigene Ebene
   in der Lasersoftware mit niedriger Leistung).
-- **Passlöcher** nur sinnvoll, wenn alle Schichten die Lochposition abdecken – bei
-  schlanken Modellen eher kleben oder die Löcher weglassen.
+- **Passlöcher** werden nur in Schichten geschnitten, in die sie vollständig passen;
+  der Rest wird über die gelochten Schichten ausgerichtet und geklebt. Bei sehr schlanken
+  Modellen (schmale Spitze) lohnt ein kleinerer `--hole-diameter`.
 - Die Schichtform ist der Querschnitt in der **Mitte** jeder Kartondicke; bei stark
   geneigten Flächen entsteht pro Schicht eine kleine Treppenabweichung (± Dicke/2 · tan α).
 - Modelle sollten **wasserdicht** sein („Make Manifold“/„3D-Print-Toolbox“ in Blender
