@@ -159,17 +159,19 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             cursor_x += w + margin
             continue
         if fits_row and not fits_shelf:
-            cursor_y += shelf_h + margin
+            cursor_y += (shelf_h + margin) if shelf_h > 0 else 0.0
             shelf_h = h
             cursor_x = margin
             if cursor_y + h + margin > sheet_h - margin:
                 new_sheet()
+                shelf_h = h
             minx, miny, _, _ = poly.bounds
             sheet.parts.append(Placed(part, cursor_x - minx, cursor_y - miny))
             cursor_x += w + margin
             continue
         if not fits_row and fits_shelf:
             new_sheet()
+            shelf_h = h
             minx, miny, _, _ = poly.bounds
             sheet.parts.append(Placed(part, cursor_x - minx, cursor_y - miny))
             cursor_x += w + margin
