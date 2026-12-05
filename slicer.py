@@ -182,15 +182,18 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     return sheets
 
 
-def registration_holes(count: int, diameter: float,
-                       parts: list[Part]) -> tuple[list[Polygon] | None, int]:
+def registration_holes(count: int, diameter: float, parts: list[Part],
+                       hole_distance: float | None = None
+                       ) -> tuple[list[Polygon] | None, int]:
     """Passlöcher in Modellkoordinaten an der Position mit der größten Abdeckung
-    über alle Schichten platzieren. Gibt (Löcher oder None, Anzahl Teile, in die
-    sie passen) zurück."""
+    über alle Schichten platzieren. Zwei Löcher erhalten mindestens
+    hole_distance (Standard: 3x Durchmesser) Zentrumsabstand. Gibt (Löcher oder
+    None, Anzahl Teile, in die sie passen) zurück."""
     if count <= 0 or diameter <= 0 or not parts:
         return None, 0
     r = diameter / 2.0
     rad = r + 0.5
+    min_d = hole_distance if hole_distance and hole_distance > 0 else 3.0 * diameter
 
     candidates = set()
     for part in parts:
@@ -213,7 +216,8 @@ def registration_holes(count: int, diameter: float,
         positions = [(cx, cy)]
     else:
         best_pair = None
-        for d10 in range(20, 600, 5):
+        # d = Abstand des Lochzentrums von der Mitte; Zentrumsabstand der Löcher = 2*d
+        for d10 in range(int(min_d * 5), 600, 5):
             d = d10 / 10.0
             n = coverage(cx - d, cy) + coverage(cx + d, cy) - best_single
             if best_pair is None or n > best_pair[0] or (n == best_pair[0] and d > best_pair[1]):
@@ -407,6 +411,9 @@ def main(argv=None):
                              "mit größter Abdeckung über alle Schichten (Standard: 0)")
     parser.add_argument("--hole-diameter", type=float, default=4.0,
                         help="Durchmesser der Passlöcher in mm (Standard: 4)")
+    parser.add_argument("--hole-distance", type=float, default=None,
+                        help="Mindestrandabstand (Zentrum zu Zentrum) zwischen zwei "
+                             "Passlöchern in mm (Standard: 3x --hole-diameter)")
     parser.add_argument("--cut-color", type=str, default="#FF0000",
                         help="Farbe der Schnittkonturen (#RRGGBB oder Name wie red/blue, "
                              "Standard: red)")
@@ -427,7 +434,8 @@ def main(argv=None):
 
     holes = None
     if args.holes:
-        holes, hole_parts = registration_holes(args.holes, args.hole_diameter, parts)
+        holes, hole_parts = registration_holes(
+            args.holes, args.hole_diameter, parts, args.hole_distance)
         if holes is None:
             print(
                 "WARNUNG: Keine Position für Passlöcher gefunden, die in mindestens "
