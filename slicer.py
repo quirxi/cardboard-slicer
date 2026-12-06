@@ -20,6 +20,7 @@ from pathlib import Path
 
 import ezdxf
 import numpy as np
+import shapely
 import trimesh
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
@@ -473,16 +474,70 @@ def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     return positions
 
 
+def _best_hole_pair(parts: list[Part], min_d: float,
+                    rad: float) -> list[tuple[float, float]] | None:
+    """Grid search for the hole pair carried by the most layers.
+
+    A layer carries the pair when its contour, eroded by the clearance
+    zone, contains both hole centres. The search runs on a coarse grid
+    over the model footprint (both hole axes are free) with pruning, so
+    it stays fast even for large models. Centre-to-centre distance stays
+    at least min_d."""
+    eros = [p.polygon.buffer(-rad, resolution=16) for p in parts]
+    minx = min(p.polygon.bounds[0] for p in parts)
+    maxx = max(p.polygon.bounds[2] for p in parts)
+    miny = min(p.polygon.bounds[1] for p in parts)
+    maxy = max(p.polygon.bounds[3] for p in parts)
+    span = max(maxx - minx, maxy - miny, 1.0)
+    step = max(2.5, math.sqrt(span * span / 8000.0))
+    xs = np.arange(minx + rad, maxx - rad + step, step)
+    ys = np.arange(miny + rad, maxy - rad + step, step)
+    grid_x, grid_y = np.meshgrid(xs, ys)
+    xf, yf = grid_x.ravel(), grid_y.ravel()
+    masks = [0] * xf.size
+    bit = 1
+    for e in eros:
+        if not e.is_empty:
+            for j in np.nonzero(shapely.contains_xy(e, xf, yf))[0]:
+                masks[j] |= bit
+        bit <<= 1
+    order = sorted(range(len(masks)), key=lambda j: masks[j].bit_count(),
+                   reverse=True)
+    best = None  # (layers carrying both, distance^2, index a, index b)
+    for ii, a in enumerate(order):
+        if best is not None and masks[a].bit_count() < best[0]:
+            break
+        ax, ay = xf[a], yf[a]
+        for b in order[ii + 1:]:
+            if best is not None and masks[b].bit_count() < best[0]:
+                break
+            dx = xf[b] - ax
+            dy = yf[b] - ay
+            d2 = dx * dx + dy * dy
+            if d2 < min_d * min_d:
+                continue
+            s = (masks[a] & masks[b]).bit_count()
+            if best is None or s > best[0] or (s == best[0] and d2 > best[1]):
+                best = (s, d2, a, b)
+    if best is None:
+        return None
+    _, _, a, b = best
+    return [(float(xf[a]), float(yf[a])), (float(xf[b]), float(yf[b]))]
+
+
 def registration_holes(count: int, diameter: float, parts: list[Part],
                        hole_distance: float | None = None,
                        positions: list[tuple[float, float]] | None = None
                        ) -> tuple[list[Polygon] | None, int]:
     """Place registration holes in model coordinates. With positions given,
     they are used directly (a single given position is mirrored for two
-    holes); otherwise the position with the best coverage across all layers
-    is searched. Two holes keep a centre-to-centre distance of at least
-    hole_distance (default: 3x the diameter). Returns (holes or None, number
-    of layers they fit into)."""
+    holes). Otherwise a single hole goes to the position with the best
+    coverage across all layers; a hole pair goes to the position carried
+    by the largest number of layers (both hole axes free). Two holes keep
+    a centre-to-centre distance of at least hole_distance (default: 3x
+    the diameter). Layers are drilled only when all holes fit entirely
+    (see subtract_holes). Returns (holes or None, number of layers they
+    fit into)."""
     if count <= 0 or diameter <= 0 or not parts:
         return None, 0
     r = diameter / 2.0
@@ -502,35 +557,28 @@ def registration_holes(count: int, diameter: float, parts: list[Part],
             return None, 0
         return holes, placed
 
-    candidates = set()
-    for part in parts:
-        poly = part.polygon
-        c = poly.centroid
-        candidates.add((round(c.x, 1), round(c.y, 1)))
-        for x, y in poly.exterior.coords:
-            candidates.add((round(x, 1), round(y, 1)))
-
-    def coverage(x: float, y: float) -> int:
-        zone = Point(x, y).buffer(rad, resolution=16)
-        return sum(1 for p in parts if p.polygon.covers(zone))
-
-    best_single = max(coverage(x, y) for x, y in candidates)
-    if best_single == 0:
-        return None, 0
-    cx, cy = max(candidates, key=lambda pt: coverage(*pt))
-
     if count == 1:
+        candidates = set()
+        for part in parts:
+            poly = part.polygon
+            c = poly.centroid
+            candidates.add((round(c.x, 1), round(c.y, 1)))
+            for x, y in poly.exterior.coords:
+                candidates.add((round(x, 1), round(y, 1)))
+
+        def coverage(x: float, y: float) -> int:
+            zone = Point(x, y).buffer(rad, resolution=16)
+            return sum(1 for p in parts if p.polygon.covers(zone))
+
+        best_single = max(coverage(x, y) for x, y in candidates)
+        if best_single == 0:
+            return None, 0
+        cx, cy = max(candidates, key=lambda pt: coverage(*pt))
         positions = [(cx, cy)]
     else:
-        best_pair = None
-        # d = distance of a hole centre from the middle; centre-to-centre distance = 2*d
-        for d10 in range(int(min_d * 5), 600, 5):
-            d = d10 / 10.0
-            n = coverage(cx - d, cy) + coverage(cx + d, cy) - best_single
-            if best_pair is None or n > best_pair[0] or (n == best_pair[0] and d > best_pair[1]):
-                best_pair = (n, d)
-        _, d = best_pair
-        positions = [(cx - d, cy), (cx + d, cy)]
+        positions = _best_hole_pair(parts, min_d, rad)
+        if positions is None:
+            return None, 0
 
     holes = [Point(x, y).buffer(r, resolution=32) for x, y in positions]
     placed = sum(1 for part in parts
@@ -541,10 +589,14 @@ def registration_holes(count: int, diameter: float, parts: list[Part],
 
 
 def subtract_holes(part_poly: Polygon, holes: list[Polygon]) -> Polygon:
+    """Cut the registration holes into a layer. Drilling is all-or-nothing:
+    a layer is drilled only when every hole fits entirely, so all drilled
+    layers carry the same hole pattern."""
+    if not all(part_poly.covers(h) for h in holes):
+        return part_poly
     result = part_poly
     for hole in holes:
-        if result.covers(hole):
-            result = result.difference(hole)
+        result = result.difference(hole)
     return result
 
 

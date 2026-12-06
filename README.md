@@ -46,7 +46,7 @@ This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dx
 | `--scale` | Scale the model uniformly (factor) | – |
 | `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
-| `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position with the best coverage across all layers | `0` |
+| `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position carried by the most layers | `0` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20` | automatic |
@@ -88,12 +88,14 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
    interior of ring-shaped parts. Filling starts at the top edge of the sheet;
    if a part does not fit, the program aborts with a clear message.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
-   with the best coverage across all layers; they therefore sit at the same model
-   position in every covered part. Parts may still be rotated on the sheet for a
-   denser packing – during assembly each part is aligned by sliding it onto the
-   dowels. Layers
-   where the hole does not fit (e.g. the cone tip) are reported and must be aligned
-   by hand when gluing.
+   with the best coverage across all layers (a hole pair goes to the position
+   carried by the largest number of layers, both hole axes free); they therefore
+   sit at the same model position in every covered part. Layers are drilled only
+   when **all** holes fit entirely, so every drilled layer carries the same hole
+   pattern. Parts may still be rotated on the sheet for a denser packing – during
+   assembly each part is aligned by sliding it onto the dowels. Layers where the
+   holes do not fit (e.g. the cone tip) are reported and must be aligned by hand
+   when gluing.
 6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
    **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
 
