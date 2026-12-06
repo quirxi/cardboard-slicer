@@ -30,7 +30,7 @@ import trimesh
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 from shapely.affinity import translate
 from shapely.strtree import STRtree
 
