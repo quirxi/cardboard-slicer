@@ -1132,10 +1132,10 @@ def main(argv=None):
     tags = []
     for sheet in sheets:
         layers = sorted({p.part.layer for p in sheet.parts})
-        if len(layers) == 1:
-            tags.append(f"L{layers[0]:02d}")
-        else:
-            tags.append(f"L{layers[0]:02d}-L{layers[-1]:02d}")
+        tag = "+".join(f"{n:02d}" for n in layers)
+        if len(tag) > 200:
+            tag = f"{layers[0]:02d}-L{layers[-1]:02d}"
+        tags.append(f"L{tag}")
     tag_counts = Counter(tags)
     for sheet, tag in zip(sheets, tags):
         stem = tag if tag_counts[tag] == 1 else f"{tag}_{sheet.index:02d}"

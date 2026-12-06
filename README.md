@@ -30,12 +30,13 @@ setups or conda work as well – do **not** use `--break-system-packages`.
 python3 slicer.py model.stl --thickness 2 --format dxf svg --output-dir out
 ```
 
-This creates files like `out/L20-L48.dxf`, `out/L20-L48.svg`,
-`out/L19-L35.dxf` … – one file pair per cardboard sheet, with the parts
-already nested. The file name contains the range of layers on that sheet
+This creates files like `out/L20+48.dxf`, `out/L20+48.svg`,
+`out/L19+35+76.dxf` … – one file pair per cardboard sheet, with the parts
+already nested. The file name lists every layer on that sheet
 (`L07.svg` = the sheet holding layer 7 only), so you can immediately see
-which layers are cut on which sheet. If two sheets happen to cover the same
-layer range, the sheet number is appended for uniqueness (e.g. `L10-L20_02.svg`).
+which layers are cut on which sheet. Only for very full sheets, where
+listing every layer would make the name too long for the file system, the
+name falls back to first and last layer (e.g. `L13-L75.svg`).
 
 ### Important parameters
 
