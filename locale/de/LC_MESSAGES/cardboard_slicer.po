@@ -190,3 +190,15 @@ msgstr "Ungültiges --hole-position '{v}' – erwartet wird 'x,y' oder 'x1,y1;x2
 
 msgid "WARNING: the requested hole position does not fit entirely into any layer – no holes cut."
 msgstr "WARNUNG: Die gewünschte Lochposition passt vollständig in keine Schicht – es werden keine Löcher geschnitten."
+
+msgid "Number of parallel worker processes for the nesting optimization (default: 0 = automatic, all cores minus 2)"
+msgstr "Anzahl paralleler Worker-Prozesse für die Nesting-Optimierung (Standard: 0 = automatisch, alle Kerne minus 2)"
+
+msgid "Nesting: trying {k} packing strategies in parallel ({w} worker processes)…"
+msgstr "Nesting: probiere {k} Packstrategien parallel ({w} Worker-Prozesse)…"
+
+msgid "Nesting: best strategy {i} of {k}: {n} sheet(s) in {t:.1f} s"
+msgstr "Nesting: beste Strategie {i} von {k}: {n} Bogen/Bögen in {t:.1f} s"
+
+msgid "--workers only accepts values >= 0."
+msgstr "--workers akzeptiert nur Werte ≥ 0."

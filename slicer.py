@@ -13,8 +13,11 @@ from __future__ import annotations
 import argparse
 import gettext
 import math
+import multiprocessing
+import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -179,7 +182,8 @@ def rotate_poly(poly: Polygon, deg: float) -> Polygon:
 
 
 def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
-         rotate: bool = True) -> list[Sheet]:
+         rotate: bool = True, sort_mode: str = "area",
+         phase2_rounds: int = 8, consolidate_from: float = 0.5) -> list[Sheet]:
     """Shelf packing plus a relocation pass that fills gaps and hollow parts.
 
     Phase 1 packs parts into shelves (largest first, several rotation
@@ -190,6 +194,11 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     interior rings, so smaller parts fill notches and can be nested inside
     the hollow interior of ring-shaped parts. Empty sheets are dropped; if
     a part fits nowhere, the program aborts with a clear message.
+
+    sort_mode picks the phase 1 part ordering ("area", "max_dim",
+    "tallest", "perimeter"); phase2_rounds and consolidate_from control
+    the relocation sweeps. These knobs exist so the parallel multi-start
+    run can try different strategies and keep the best result.
     """
     usable_w = sheet_w - 2 * margin
     usable_h = sheet_h - 2 * margin
@@ -209,7 +218,14 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             continue
         best = fits_usable[0]
         entries.append((part, cands, best, best[1], best[2]))
-    entries.sort(key=lambda e: (-(e[3] * e[4]), -max(e[3], e[4])))
+    if sort_mode == "max_dim":
+        entries.sort(key=lambda e: (-max(e[3], e[4]), -(e[3] * e[4])))
+    elif sort_mode == "tallest":
+        entries.sort(key=lambda e: (-e[4], -(e[3] * e[4])))
+    elif sort_mode == "perimeter":
+        entries.sort(key=lambda e: (-(e[3] + e[4]), -(e[3] * e[4])))
+    else:
+        entries.sort(key=lambda e: (-(e[3] * e[4]), -max(e[3], e[4])))
 
     sheets: list[Sheet] = []
     shelves: list[dict] = []  # {idx, sheet, y, h, cursor_x} in creation order
@@ -380,6 +396,24 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         if not placed:
             too_big.append((part.layer, w, h))
 
+    if too_big:
+        layers = sorted({layer for layer, _, _ in too_big})
+        shown = ", ".join(str(layer) for layer in layers[:5])
+        if len(layers) > 5:
+            shown += f", … ({len(layers)} layers total)"
+        w_max = max(w for _, w, _ in too_big)
+        h_max = max(h for _, _, h in too_big)
+        raise SystemExit(
+            _("{n} part(s) do not fit on the sheet ({uw:.1f} x {uh:.1f} mm "
+              "usable), e.g. layers {layers}. The largest part needs "
+              "{w:.1f} x {h:.1f} mm, so the sheet must be at least "
+              "{sw:.1f} x {sh:.1f} mm (incl. {m:g} mm margins). Increase "
+              "--sheet-width/--sheet-height or scale the model down.").format(
+                  n=len(too_big), uw=usable_w, uh=usable_h, layers=shown,
+                  w=w_max, h=h_max, sw=w_max + 2 * margin, sh=h_max + 2 * margin,
+                  m=margin)
+        )
+
     # Phase 2: move parts into free space on other sheets, then drop sheets
     # that became empty. Sweep 1 consolidates earlier-ward (any free spot),
     # sweep 2 fills hollow interiors of later sheets. A part never returns
@@ -430,10 +464,10 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 return True
         return False
 
-    for _ in range(8):
+    for _round in range(phase2_rounds):
         moved = False
         # consolidation: move parts of later sheets into free shelf space
-        for src in range(len(sheets) // 2, len(sheets)):
+        for src in range(int(len(sheets) * consolidate_from), len(sheets)):
             for placed_item in sorted(
                     list(sheets[src].parts),
                     key=lambda p: bbox(p.part.polygon)[0] * bbox(p.part.polygon)[1]):
@@ -455,6 +489,60 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     for i, s in enumerate(sheets):
         s.index = i + 1
     return sheets
+
+
+NEST_VARIANTS = (
+    {},
+    {"sort_mode": "max_dim"},
+    {"sort_mode": "tallest"},
+    {"sort_mode": "perimeter"},
+    {"phase2_rounds": 8, "consolidate_from": 0.25},
+)
+
+
+def _nest_variant(payload):
+    """Run one nesting strategy; used as a multiprocessing worker."""
+    parts, sheet_w, sheet_h, margin, options = payload
+    start = time.perf_counter()
+    try:
+        sheets = nest(parts, sheet_w, sheet_h, margin, rotate=True, **options)
+    except SystemExit as exc:
+        return None, None, time.perf_counter() - start, str(exc)
+    return len(sheets), sheets, time.perf_counter() - start, None
+
+
+def nest_parallel(parts: list[Part], sheet_w: float, sheet_h: float,
+                  margin: float, workers: int) -> list[Sheet]:
+    """Run NEST_VARIANTS in parallel worker processes and return the layout
+    with the fewest sheets. Ties keep the earlier variant (the default one
+    first), so results stay reproducible and are never worse than a plain
+    nest() call."""
+    # Only run as many strategies as we have workers for: every variant
+    # costs about as much as the default, so this keeps the wall time at
+    # roughly one sequential nest() run.
+    variants = NEST_VARIANTS[:max(1, workers)]
+    payloads = [(parts, sheet_w, sheet_h, margin, options)
+                for options in variants]
+    procs = len(variants)
+    if "fork" in multiprocessing.get_all_start_methods():
+        ctx = multiprocessing.get_context("fork")
+    else:
+        ctx = multiprocessing.get_context()
+    print(_("Nesting: trying {k} packing strategies in parallel "
+            "({w} worker processes)…").format(k=len(variants), w=procs))
+    start = time.perf_counter()
+    with ctx.Pool(processes=procs) as pool:
+        results = pool.map(_nest_variant, payloads)
+    ok = [r for r in results if r[0] is not None]
+    if not ok:
+        raise SystemExit(results[0][3])
+    best = min(ok, key=lambda r: r[0])
+    winner = next(i for i, r in enumerate(results) if r is best)
+    print(_("Nesting: best strategy {i} of {k}: {n} sheet(s) in {t:.1f} s").format(
+        i=winner + 1, k=len(variants), n=best[0],
+        t=time.perf_counter() - start))
+    return best[1]
+
 
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
@@ -818,6 +906,10 @@ def build_parser() -> argparse.ArgumentParser:
                                "red/blue, default: red)"))
     parser.add_argument("--label-color", type=str, default="#0000FF", metavar=_("COLOR"),
                         help=_("Color of the labels (#RRGGBB or a name, default: blue)"))
+    parser.add_argument("--workers", type=int, default=0, metavar=_("COUNT"),
+                        help=_("Number of parallel worker processes for the "
+                               "nesting optimization (default: 0 = automatic, "
+                               "all cores minus 2)"))
     parser.add_argument("--lang", type=str, default="auto", choices=["auto", "en", "de"],
                         help=_("Language for messages (default: auto = environment)"))
     return parser
@@ -842,6 +934,8 @@ def main(argv=None):
         raise SystemExit(_("--thickness must be greater than 0."))
     if not 0 <= args.holes <= 2:
         raise SystemExit(_("--holes only accepts 0, 1 or 2."))
+    if args.workers < 0:
+        raise SystemExit(_("--workers only accepts values >= 0."))
 
     mesh = load_mesh(args.input, args.scale, args.height)
     parts = slice_layers(mesh, args.thickness)
@@ -880,8 +974,13 @@ def main(argv=None):
                     file=sys.stderr,
                 )
 
-    sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin,
-                  rotate=True)
+    workers = args.workers or max(1, (os.cpu_count() or 2) - 2)
+    if workers <= 1 or len(NEST_VARIANTS) <= 1:
+        sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin,
+                      rotate=True)
+    else:
+        sheets = nest_parallel(parts, args.sheet_width, args.sheet_height,
+                               args.margin, workers)
     print(_("{n} cardboard sheet(s) of {w} x {h} mm").format(
         n=len(sheets), w=args.sheet_width, h=args.sheet_height))
 
