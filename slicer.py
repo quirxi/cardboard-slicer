@@ -706,7 +706,9 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
     zone, contains all hole centres. `forbid` lists (x, y, dist) keep-outs
     used on transition layers, so a new hole set never touches the holes of
     the segment below. Returns (positions, number of leading layers) or
-    (None, 0). Ties keep the largest centre distance."""
+    (None, 0). Ties keep the largest centre distance; a single hole is
+    placed as far away from the keep-outs as possible (diametrically
+    opposite on rotationally symmetric bodies)."""
     eros = [p.polygon.buffer(-rad, resolution=16) for p in sub]
     minx = min(p.polygon.bounds[0] for p in sub)
     maxx = max(p.polygon.bounds[2] for p in sub)
@@ -732,17 +734,27 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
         for j in np.nonzero(~ok)[0]:
             masks[j] = 0
     if count == 1:
-        best_j, best_lead, best_bc = -1, 0, -1
+        best_j, best_lead, best_d, best_bc = -1, 0, -1.0, -1
         for j, m in enumerate(masks):
             if not m:
                 continue
             lead = _lead_bits(m)
+            d = 0.0
+            if forbid:
+                d = min((xf[j] - fx) ** 2 + (yf[j] - fy) ** 2
+                        for fx, fy, fd in forbid)
             bc = m.bit_count()
-            if lead > best_lead or (lead == best_lead and bc > best_bc):
-                best_j, best_lead, best_bc = j, lead, bc
+            if lead > best_lead or (lead == best_lead
+                                    and (d > best_d
+                                         or (d == best_d and bc > best_bc))):
+                best_j, best_lead, best_d, best_bc = j, lead, d, bc
         if best_j < 0:
             return None, 0
-        return [(float(xf[best_j]), float(yf[best_j]))], best_lead
+        pos = (float(xf[best_j]), float(yf[best_j]))
+        if forbid:
+            pos = _refine_hole_pos(np.array(eros[:best_lead], dtype=object),
+                                   pos, forbid, step)
+        return [pos], best_lead
     order = sorted(range(len(masks)), key=lambda j: masks[j].bit_count(),
                    reverse=True)
     best = None  # (leading layers, distance^2, index a, index b)
@@ -815,6 +827,42 @@ def _refine_hole_pair(eros: list, pa: tuple[float, float],
         if not improved:
             step /= 2.0
     return (pts[0][0], pts[0][1]), (pts[1][0], pts[1][1])
+
+
+def _refine_hole_pos(eros: list, pt: tuple[float, float],
+                     forbid: list[tuple[float, float, float]],
+                     step: float) -> tuple[float, float]:
+    """Local hill-climbing refinement of a single hole centre.
+
+    The grid quantizes candidate positions, so the selected centre is only
+    far from the keep-outs on the grid. This moves the centre by decreasing
+    steps in 8 directions to maximize the distance to the nearest keep-out
+    (the holes of the segment below) while it stays inside every eroded
+    contour in `eros` (the layers carrying the hole). The leading-layer
+    count of the hole is never reduced, only its distance grows."""
+    def allowed(x: float, y: float) -> bool:
+        if not shapely.contains_xy(eros, x, y).all():
+            return False
+        return all((x - fx) ** 2 + (y - fy) ** 2 >= fd * fd
+                   for fx, fy, fd in forbid)
+
+    def score(x: float, y: float) -> float:
+        return min((x - fx) ** 2 + (y - fy) ** 2 for fx, fy, fd in forbid)
+
+    x, y = pt
+    best = score(x, y)
+    while step >= 0.1:
+        improved = False
+        for ang in range(0, 360, 45):
+            rad = math.radians(ang)
+            nx = x + math.cos(rad) * step
+            ny = y + math.sin(rad) * step
+            if allowed(nx, ny) and score(nx, ny) > best:
+                x, y, best = nx, ny, score(nx, ny)
+                improved = True
+        if not improved:
+            step /= 2.0
+    return (x, y)
 
 
 def plan_hole_segments(parts: list[Part], diameter: float
