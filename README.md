@@ -110,7 +110,8 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    interior of ring-shaped parts. Filling starts at the top edge of the sheet;
    if a part does not fit, the program aborts with a clear message. Several
    packing strategies (different part orderings and relocation settings) run
-   in parallel worker processes (`--workers`, default: all cores minus 2);
+   in parallel worker processes (`--workers`, default: all cores minus 2,
+   up to 13 strategies);
    the layout with the fewest sheets wins, and ties keep the default strategy
    so results stay reproducible.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
