@@ -187,8 +187,12 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     bottom-left-fill with contour-level clearance: anchors are derived from
     the bounding-box corners of already placed parts including their
     interior rings, so smaller parts fill notches and can be nested inside
-    the hollow interior of ring-shaped parts. Empty sheets are dropped; if
-    a part fits nowhere, the program aborts with a clear message.
+    the hollow interior of ring-shaped parts. Hollows are filled
+    target-driven (Russian-doll nesting): each round the largest hollow
+    is filled with the largest part that fits into it, probing rotation
+    candidates and exact contour clearance; newly created hollows are
+    filled in later rounds. Empty sheets are dropped; if a part fits
+    nowhere, the program aborts with a clear message.
     """
     usable_w = sheet_w - 2 * margin
     usable_h = sheet_h - 2 * margin
@@ -215,8 +219,10 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     placed_by_sheet: dict[int, list] = {}   # sheet index -> [(poly, x0, y0, x1, y1)]
     anchors_by_sheet: dict[int, list] = {}  # sheet index -> sorted [(ax, ay, mode, hw, hh)]
     free_area: dict[int, float] = {}        # sheet index -> rough free area
-    blf_fail_cache: dict[int, set] = {}     # sheet index -> failed tries
+    blf_fail_cache: dict[int, dict] = {}    # sheet index -> {try key ->
+                                            # removal counter at failure}
     sheet_version: dict[int, int] = {}      # bumped on every placement change
+    removal_count: dict[int, int] = {}      # bumped on every part removal
     trees: dict[int, tuple] = {}            # sheet index -> (version, STRtree, polys)
     fail_ver: dict = {}                     # (part key, sheet) -> version at last
                                             # full no-fit scan
@@ -228,8 +234,9 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         placed_by_sheet[idx] = []
         anchors_by_sheet[idx] = [(margin, sheet_h - margin, 0, 0, 0)]
         free_area[idx] = usable_w * usable_h
-        blf_fail_cache[idx] = set()
+        blf_fail_cache[idx] = {}
         sheet_version[idx] = 0
+        removal_count[idx] = 0
         return idx
 
     def sheet_tree(idx: int):
@@ -262,24 +269,28 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         add_anchors(idx, tp)
 
     def blf_try(idx: int, cands: list, hollow_only: bool = False,
-                pk: tuple = None):
+                pk: tuple = None, only: tuple = None):
         """Exact bottom-left-fill try on sheet idx; returns (poly, dx, dy).
 
         Anchors of mode 0 align the part's top-left corner, mode 1 centres
-        the part on the anchor (used for hollow interiors)."""
-        if sheet_version[idx] == fail_ver.get((pk, idx)):
+        the part on the anchor (used for hollow interiors). With
+        only=<anchor> a single anchor is probed (fail_ver is skipped
+        because a one-anchor probe is not a full no-fit scan)."""
+        if only is None and sheet_version[idx] == fail_ver.get((pk, idx)):
             return None
         allow_positions = not (
             not hollow_only and free_area[idx] < min(c[1] * c[2] for c in cands))
-        failed = blf_fail_cache.setdefault(idx, set())
+        failed = blf_fail_cache.setdefault(idx, {})
+        removals = removal_count[idx]
         tested_any = False
-        for ax, ay, mode, hw, hh in anchors_by_sheet[idx]:
+        anchors = [only] if only is not None else anchors_by_sheet[idx]
+        for ax, ay, mode, hw, hh in anchors:
             if (hollow_only or not allow_positions) and mode != 1:
                 continue
             tested_any = True
             for ci, (poly, w, h) in enumerate(cands):
                 ck = (pk, ax, ay, mode, hw, hh, ci, hollow_only)
-                if ck in failed:
+                if failed.get(ck) == removals:
                     continue
                 if mode == 1 and (w > hw - 2 * margin or h > hh - 2 * margin):
                     continue
@@ -310,10 +321,10 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                             clear = False
                             break
                     if not clear:
-                        failed.add(ck)
+                        failed[ck] = removals
                         continue
                 return poly, dx, dy
-        if not tested_any:
+        if not tested_any and only is None:
             fail_ver[(pk, idx)] = sheet_version[idx]
         return None
 
@@ -381,8 +392,9 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
 
     # Phase 2: move parts into free space on other sheets, then drop sheets
     # that became empty. Sweep 1 consolidates earlier-ward (any free spot),
-    # sweep 2 fills hollow interiors of later sheets. A part never returns
-    # to a sheet it already visited, which keeps the passes finite.
+    # the hollow pass fills the largest hollow with the largest fitting
+    # part. A part never returns to a sheet it already visited, which
+    # keeps the passes finite.
     visited: dict = {}
     for idx, s in enumerate(sheets):
         for p in s.parts:
@@ -402,6 +414,17 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             cands_cache[key] = cands
         return cands_cache[key]
 
+    min_dims_cache: dict = {}
+
+    def part_min_dims(part):
+        """Smallest bbox width/height over all rotation candidates."""
+        key = (part.layer, part.z)
+        if key not in min_dims_cache:
+            cands = build_cands(part)
+            min_dims_cache[key] = (min(c[1] for c in cands),
+                                   min(c[2] for c in cands))
+        return min_dims_cache[key]
+
     def try_move(src, placed_item, cands, dsts, hollow_only):
         src_sheet = sheets[src]
         key = (placed_item.part.layer, placed_item.part.z)
@@ -415,7 +438,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 poly, dx, dy = res
                 src_sheet.parts.remove(placed_item)
                 bump(src)
-                blf_fail_cache[src] = set()
+                removal_count[src] += 1
                 placed_by_sheet[src] = [
                     (translate(p.part.polygon, p.x, p.y),
                      *translate(p.part.polygon, p.x, p.y).bounds)
@@ -429,6 +452,45 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 return True
         return False
 
+    def fill_hollow(dst: int, anchor: tuple) -> bool:
+        """Move the largest part that fits into this hollow anchor."""
+        _, _, _, hw, hh = anchor
+        cands_all = []
+        for src in range(len(sheets)):
+            if src == dst or not sheets[src].parts:
+                continue
+            for placed_item in sheets[src].parts:
+                w, h = bbox(placed_item.part.polygon)
+                cands_all.append((-(w * h), src, placed_item))
+        cands_all.sort(key=lambda t: t[0])
+        for _, src, placed_item in cands_all:
+            key = (placed_item.part.layer, placed_item.part.z)
+            if dst in visited.setdefault(key, set()):
+                continue
+            mw, mh = part_min_dims(placed_item.part)
+            if mw > hw - 2 * margin or mh > hh - 2 * margin:
+                continue
+            res = blf_try(dst, build_cands(placed_item.part), True, key,
+                          only=anchor)
+            if res:
+                poly, dx, dy = res
+                src_sheet = sheets[src]
+                src_sheet.parts.remove(placed_item)
+                bump(src)
+                removal_count[src] += 1
+                placed_by_sheet[src] = [
+                    (translate(p.part.polygon, p.x, p.y),
+                     *translate(p.part.polygon, p.x, p.y).bounds)
+                    for p in src_sheet.parts]
+                sheets[dst].parts.append(
+                    Placed(Part(placed_item.part.layer, placed_item.part.z, poly),
+                           dx, dy))
+                register(dst, poly, dx, dy)
+                bump(dst)
+                visited[key].add(dst)
+                return True
+        return False
+
     for _ in range(8):
         moved = False
         # consolidation: move parts of later sheets into free shelf space
@@ -439,15 +501,18 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 if try_move(src, placed_item, build_cands(placed_item.part),
                             range(src), False):
                     moved = True
-        # hollow interiors: both directions, cheap (few anchors per sheet)
-        for src in range(len(sheets) - 1, -1, -1):
-            for placed_item in sorted(
-                    list(sheets[src].parts),
-                    key=lambda p: bbox(p.part.polygon)[0] * bbox(p.part.polygon)[1]):
-                dsts = (list(range(src)) + list(range(src + 1, len(sheets))))
-                if try_move(src, placed_item, build_cands(placed_item.part),
-                            dsts, True):
-                    moved = True
+        # hollow interiors: largest hole first, largest fitting part wins
+        targets = []
+        for idx in range(len(sheets)):
+            if not sheets[idx].parts:
+                continue
+            for anchor in anchors_by_sheet[idx]:
+                if anchor[2] == 1:
+                    targets.append((anchor[3] * anchor[4], idx, anchor))
+        targets.sort(key=lambda t: -t[0])
+        for _, dst, anchor in targets:
+            if fill_hollow(dst, anchor):
+                moved = True
         if not moved:
             break
     sheets = [s for s in sheets if s.parts]

@@ -86,8 +86,10 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
 4. **Nesting** – Shelf-Packen (größte Teile zuerst, mehrere Drehwinkel) plus eine
    Umlagerungsphase: Teile von vollen Bögen werden mit exakter Kontur-Kollision in
    freie Flächen anderer Bögen verschoben – auch in den Hohlraum ringförmiger Teile.
-   Gefüllt wird von der Bogen-Oberkante nach unten. Passt ein Teil nicht, bricht das
-   Programm mit klarer Meldung ab.
+   Hohlräume werden zielgetrieben gefüllt (Russian-Doll-Nesting): der größte
+   Hohlraum bekommt die größte Kurve, die hineinpasst, neu entstandene Hohlräume
+   werden in Folgerunden gefüllt. Gefüllt wird von der Bogen-Oberkante nach unten.
+   Passt ein Teil nicht, bricht das Programm mit klarer Meldung ab.
 5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
    größten Abdeckung über alle Schichten; sie liegen damit in jedem bedeckten Teil an
    derselben Modellposition. Für ein dichteres Packing dürfen Teile auf dem Bogen

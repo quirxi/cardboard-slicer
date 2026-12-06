@@ -85,8 +85,11 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
 4. **Nesting** – shelf packing (largest parts first, several rotation angles)
    plus a relocation pass: parts from crowded sheets are moved into free space
    on other sheets using exact contour-level placement, including the hollow
-   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
-   if a part does not fit, the program aborts with a clear message.
+   interior of ring-shaped parts. Hollows are filled target-driven
+   (Russian-doll nesting): the largest hollow gets the largest part that fits
+   into it, and newly created hollows are filled in later rounds. Filling
+   starts at the top edge of the sheet; if a part does not fit, the program
+   aborts with a clear message.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
    with the best coverage across all layers; they therefore sit at the same model
    position in every covered part. Parts may still be rotated on the sheet for a
