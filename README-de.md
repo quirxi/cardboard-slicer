@@ -47,6 +47,8 @@ Es entstehen Dateien wie `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.d
 | `--scale` | Modell uniform skalieren (Faktor) | – |
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
+| `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; die Passlöcher bleiben an der Position des Gesamtlaufs | alle |
+| `--single-parts` | Eine nummerierte Datei pro Teil (enger ViewBox, transparenter Hintergrund) statt genesteter Bögen – z. B. `part_001_L020.svg` | aus |
 | `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit der größten Anzahl tragender Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
@@ -77,6 +79,19 @@ Mit Kerf-Kompensation für einen 0,2-mm-Laserstrahl und eigenen Farben
 python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --label-color orange
 ```
 
+Eine einzelne beschädigte Schicht nachschneiden, als eigene Datei (ohne Nesting):
+
+```bash
+python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --holes 2 --format svg
+```
+
+Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
+(pro Teil eine Datei pro Format, transparenter SVG-Hintergrund):
+
+```bash
+python3 slicer.py modell.stl --thickness 5 --single-parts
+```
+
 ## Funktionsweise
 
 1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
@@ -104,6 +119,11 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
    ausgerichtet geklebt werden.
 6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
    **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
+   Mit `--layers` werden nur die gewählten Ebenen exportiert (die Passlöcher
+   bleiben an der aus dem Gesamtmodell berechneten Position, damit Nachschnitt-
+   Teile auf dieselben Dowels passen); mit `--single-parts` wird jedes Teil als
+   eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
+   Laser-Workflows.
 
 ### Farbkonvention für Lasersoftware
 
