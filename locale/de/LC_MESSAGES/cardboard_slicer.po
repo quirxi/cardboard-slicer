@@ -223,3 +223,6 @@ msgstr "WARNUNG: Die Ebenen {layers} existieren nicht – ignoriert."
 
 msgid "Wrote files for {n} part(s) to {d}/"
 msgstr "Dateien für {n} Teil(e) nach {d}/ geschrieben"
+
+msgid "Show version and exact code state (git commit) and exit"
+msgstr "Version und exakten Codezustand (Git-Commit) anzeigen und beenden"

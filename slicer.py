@@ -16,6 +16,7 @@ import math
 import multiprocessing
 import os
 import re
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -28,6 +29,8 @@ import shapely
 import trimesh
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
+
+__version__ = "1.2.0"
 from shapely.affinity import translate
 from shapely.strtree import STRtree
 
@@ -1020,7 +1023,23 @@ def build_parser() -> argparse.ArgumentParser:
                                "all cores minus 2)"))
     parser.add_argument("--lang", type=str, default="auto", choices=["auto", "en", "de"],
                         help=_("Language for messages (default: auto = environment)"))
+    parser.add_argument("--version", action="version", version=_version_string(),
+                        help=_("Show version and exact code state (git commit) and exit"))
     return parser
+
+
+def _version_string() -> str:
+    """Return the version plus the exact git state, e.g. '1.2.0 (git v1.2.0-2-g1a2b3c4)'"""
+    try:
+        proc = subprocess.run(
+            ["git", "describe", "--tags", "--always", "--dirty"],
+            capture_output=True, text=True, timeout=5,
+            cwd=Path(__file__).resolve().parent)
+    except (OSError, subprocess.SubprocessError):
+        proc = None
+    if proc is not None and proc.returncode == 0 and proc.stdout.strip():
+        return f"{__version__} (git {proc.stdout.strip()})"
+    return __version__
 
 
 def _detect_lang(argv: list[str]) -> str:
