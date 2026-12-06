@@ -55,7 +55,7 @@ erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
-| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
+| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
@@ -116,9 +116,11 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
    sind die Ergebnisse reproduzierbar.
 5. **Passlöcher** – mit `--holes` werden die Schichten automatisch in einem oder
-   mehreren **Segmenten** gebohrt: rotationssymmetrische Körper (kreisförmige
-   Querschnitte) bekommen einen einzelnen Dübel, alles andere ein Lochpaar mit
-   möglichst großem Abstand. Jedes Segment wird von einem zusammenhängenden
+   mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
+   (kreisförmige, hohlraumfreie Querschnitte) bekommen einen einzelnen Dübel,
+   alles andere – auch hohle rotationssymmetrische Körper, bei denen ein
+   einzelner außen liegender Dübel die Schichten aus der Stapel-Ebene kippen
+   ließe – ein Lochpaar mit möglichst großem Abstand. Jedes Segment wird von einem zusammenhängenden
    Schichtbereich getragen; wo sich das Modell zu stark ändert (Überhänge,
    schmal werdende Spitze), beginnt das nächste Segment auf der letzten gebohrten
    Schicht des vorherigen – die **Übergangsschicht trägt beide Lochsätze**, damit

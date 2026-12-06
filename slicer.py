@@ -679,8 +679,7 @@ def _lead_bits(mask: int) -> int:
 
 def _is_circular(polygon: Polygon, tol: float = 0.02) -> bool:
     """True when the outer contour is a circle, i.e. the layer is
-    rotationally symmetric and a single dowel prevents any unwanted
-    relative movement."""
+    rotationally symmetric."""
     ext = polygon.exterior
     length = ext.length
     if length <= 0:
@@ -795,6 +794,9 @@ def _refine_hole_pair(eros: list, pa: tuple[float, float],
     every eroded contour in `eros` (the layers carrying the pair) and
     respect `min_d` and the `forbid` keep-outs. The leading-layer count of
     the pair is never reduced, only its distance grows."""
+    if eros.size == 0:
+        return pa, pb
+
     def allowed(x: float, y: float) -> bool:
         if not shapely.contains_xy(eros, x, y).all():
             return False
@@ -840,6 +842,9 @@ def _refine_hole_pos(eros: list, pt: tuple[float, float],
     (the holes of the segment below) while it stays inside every eroded
     contour in `eros` (the layers carrying the hole). The leading-layer
     count of the hole is never reduced, only its distance grows."""
+    if eros.size == 0:
+        return pt
+
     def allowed(x: float, y: float) -> bool:
         if not shapely.contains_xy(eros, x, y).all():
             return False
@@ -876,10 +881,12 @@ def plan_hole_segments(parts: list[Part], diameter: float
     drilled layer of the previous one (the transition layer carries both
     hole sets, anchoring the new dowels in the lower stack).
 
-    For rotationally symmetric bodies a single-hole plan is preferred, but
-    only when it does not need more segments than a two-hole plan (a hollow
-    interior can make a single centric hole infeasible). Layers that no
-    segment covers stay un-drilled. Returns a list of
+    A solid rotationally symmetric body gets a single-hole plan: a centric
+    dowel keeps the tilt lever arm minimal and rotation does not matter for
+    a circular cross section. A hollow rotationally symmetric body always
+    gets two holes – its dowel necessarily sits off-centre in the material
+    ring, and a single dowel lets the layer tilt out of the stacking plane.
+    Layers that no segment covers stay un-drilled. Returns a list of
     (first_layer, last_layer, positions)."""
     if diameter <= 0 or not parts:
         return []
@@ -898,7 +905,7 @@ def plan_hole_segments(parts: list[Part], diameter: float
                           for x, y in segments[-1][2]]
             positions, lead = _best_hole_positions(
                 parts[idx:], rad, 3.0 * diameter, count, forbid)
-            if positions is None:
+            if positions is None or lead == 0:
                 break
             l_start = parts[idx].layer
             l_end = parts[min(idx + lead, len(parts)) - 1].layer
@@ -908,7 +915,8 @@ def plan_hole_segments(parts: list[Part], diameter: float
             idx = idx + lead - 1
         return segments
 
-    if all(_is_circular(p.polygon) for p in parts):
+    if (all(_is_circular(p.polygon) for p in parts)
+            and all(not p.polygon.interiors for p in parts)):
         plan1 = build(1)
         plan2 = build(2)
         return plan1 if len(plan1) <= len(plan2) else plan2
