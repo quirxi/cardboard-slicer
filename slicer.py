@@ -506,6 +506,14 @@ NEST_VARIANTS = (
     {"sort_mode": "tallest"},
     {"sort_mode": "perimeter"},
     {"phase2_rounds": 8, "consolidate_from": 0.25},
+    {"sort_mode": "max_dim", "phase2_rounds": 8, "consolidate_from": 0.25},
+    {"sort_mode": "tallest", "phase2_rounds": 8, "consolidate_from": 0.25},
+    {"sort_mode": "perimeter", "phase2_rounds": 8, "consolidate_from": 0.25},
+    {"consolidate_from": 0.75},
+    {"sort_mode": "max_dim", "consolidate_from": 0.75},
+    {"sort_mode": "tallest", "consolidate_from": 0.75},
+    {"sort_mode": "perimeter", "consolidate_from": 0.75},
+    {"phase2_rounds": 4, "consolidate_from": 0.25},
 )
 
 
