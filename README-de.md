@@ -53,6 +53,7 @@ Es entstehen Dateien wie `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.d
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20` | automatisch |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
+| `--workers` | Parallele Worker-Prozesse für die Nesting-Optimierung; `0` = automatisch (alle Kerne minus 2, mindestens 1), `1` = nacheinander | `0` |
 | `--lang` | Sprache der Ausgaben: `auto`, `en`, `de` | `auto` |
 
 ### Beispiele
@@ -87,7 +88,11 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
    Umlagerungsphase: Teile von vollen Bögen werden mit exakter Kontur-Kollision in
    freie Flächen anderer Bögen verschoben – auch in den Hohlraum ringförmiger Teile.
    Gefüllt wird von der Bogen-Oberkante nach unten. Passt ein Teil nicht, bricht das
-   Programm mit klarer Meldung ab.
+   Programm mit klarer Meldung ab. Mehrere Packstrategien (unterschiedliche
+   Teil-Reihenfolgen und Umlagerungs-Einstellungen) laufen parallel in
+   Worker-Prozessen (`--workers`, Standard: alle Kerne minus 2); das Layout mit den
+   wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
+   sind die Ergebnisse reproduzierbar.
 5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
    größten Abdeckung über alle Schichten (ein Lochpaar kommt an die Position, die von
    den meisten Schichten getragen wird, beide Lochachsen frei); sie liegen damit in
@@ -175,6 +180,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply und tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
+python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).

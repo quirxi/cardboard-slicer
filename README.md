@@ -52,6 +52,7 @@ This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dx
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20` | automatic |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
 | `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
+| `--workers` | Parallel worker processes for the nesting optimization; `0` = automatic (all cores minus 2, at least 1), `1` = sequential | `0` |
 | `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
 
 ### Examples
@@ -86,7 +87,11 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
    plus a relocation pass: parts from crowded sheets are moved into free space
    on other sheets using exact contour-level placement, including the hollow
    interior of ring-shaped parts. Filling starts at the top edge of the sheet;
-   if a part does not fit, the program aborts with a clear message.
+   if a part does not fit, the program aborts with a clear message. Several
+   packing strategies (different part orderings and relocation settings) run
+   in parallel worker processes (`--workers`, default: all cores minus 2);
+   the layout with the fewest sheets wins, and ties keep the default strategy
+   so results stay reproducible.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
    with the best coverage across all layers (a hole pair goes to the position
    carried by the largest number of layers, both hole axes free); they therefore
@@ -174,6 +179,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # creates tests/cone/cone.stl/.obj/.ply and tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
+python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
