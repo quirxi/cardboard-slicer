@@ -113,7 +113,7 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    Programm mit klarer Meldung ab. Mehrere Packstrategien (unterschiedliche
    Teil-Reihenfolgen und Umlagerungs-Einstellungen) laufen parallel in
    Worker-Prozessen (`--workers`, Standard: alle Kerne minus 2, bis zu
-   13 Strategien); das Layout mit den
+   8 Strategien); das Layout mit den
    wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
    sind die Ergebnisse reproduzierbar.
 5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
