@@ -53,12 +53,11 @@ erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 | `--scale` | Modell uniform skalieren (Faktor) | – |
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
-| `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; die Passlöcher bleiben an der Position des Gesamtlaufs | alle |
+| `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
-| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit der größten Anzahl tragender Schichten | `0` |
+| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
-| `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
-| `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20` | automatisch |
+| `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
 | `--workers` | Parallele Worker-Prozesse für die Nesting-Optimierung; `0` = automatisch (alle Kerne minus 2, mindestens 1), `1` = nacheinander | `0` |
@@ -70,7 +69,7 @@ erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
 
 ```bash
-python3 slicer.py kegel.stl --thickness 2 --height 150 --holes 2 --hole-diameter 4
+python3 slicer.py kegel.stl --thickness 2 --height 150 --holes --hole-diameter 4
 ```
 
 Großes Modell auf mehreren 900 × 600-mm-Bögen, ohne Gravur-Beschriftung:
@@ -89,7 +88,7 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
 Eine einzelne beschädigte Schicht nachschneiden, als eigene Datei (ohne Nesting):
 
 ```bash
-python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --holes 2 --format svg
+python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --holes --format svg
 ```
 
 Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
@@ -116,15 +115,19 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    8 Strategien); das Layout mit den
    wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
    sind die Ergebnisse reproduzierbar.
-5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
-   größten Abdeckung über alle Schichten (ein Lochpaar kommt an die Position, die von
-   den meisten Schichten getragen wird, beide Lochachsen frei); sie liegen damit in
-   jedem bedeckten Teil an derselben Modellposition. Gebohrt wird eine Schicht nur,
-   wenn **alle** Löcher vollständig hineinpassen – jede gebohrte Schicht trägt
-   dasselbe Lochmuster. Für ein dichteres Packing dürfen Teile auf dem Bogen
-   gedreht werden – beim Zusammenbau richten sie sich über die Dowels aus. Schichten,
-   in die die Löcher nicht passen (z. B. die Kegelspitze), werden gemeldet und müssen
-   ausgerichtet geklebt werden.
+5. **Passlöcher** – mit `--holes` werden die Schichten automatisch in einem oder
+   mehreren **Segmenten** gebohrt: rotationssymmetrische Körper (kreisförmige
+   Querschnitte) bekommen einen einzelnen Dübel, alles andere ein Lochpaar mit
+   möglichst großem Abstand. Jedes Segment wird von einem zusammenhängenden
+   Schichtbereich getragen; wo sich das Modell zu stark ändert (Überhänge,
+   schmal werdende Spitze), beginnt das nächste Segment auf der letzten gebohrten
+   Schicht des vorherigen – die **Übergangsschicht trägt beide Lochsätze**, damit
+   die neuen Dübel im unteren Stapel verankert sind. Die Konsole gibt jedes
+   Segment mit seiner Dübellänge (Segmenthöhe) aus. Schichten, die kein Segment
+   abdeckt, werden gemeldet und müssen ausgerichtet geklebt werden.
+   `--hole-position` überschreibt die automatische Platzierung mit fester
+   Position. Für ein dichteres Packing dürfen Teile auf dem Bogen gedreht
+   werden – beim Zusammenbau richten sie sich über die Dowels aus.
 6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
    **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
    Mit `--layers` werden nur die gewählten Ebenen exportiert (die Passlöcher
@@ -150,9 +153,8 @@ die Schrift verkleinert, dann auf „L47“ bzw. nur die Nummer gekürzt; passt 
 mehr, bleibt das Teil unbeschriftet. Große Teile behalten die 4-mm-Schrift mit
 voller Information.
 
-Die beiden Passlöcher erhalten mindestens den 3-fachen Lochdurchmesser als
-Zentrumsabstand (per `--hole-distance` änderbar), damit ein stabiler Materialsteg
-zwischen ihnen bleibt.
+Die beiden Passlöcher eines Segments werden mit möglichst großem Abstand
+platziert, damit ein stabiler Materialsteg zwischen ihnen bleibt.
 
 #### Farbangaben
 
@@ -164,7 +166,7 @@ Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Nam
 Anführungszeichen setzen oder die Raute weglassen:
 
 ```bash
-python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes 2 \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes \
     --cut-color '#00FF00' --label-color orange    # korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # auch korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar

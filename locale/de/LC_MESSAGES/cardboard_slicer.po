@@ -76,14 +76,11 @@ msgstr "Modell auf Zielhöhe in mm skalieren"
 msgid "Engrave layer numbering on every part (default: on)"
 msgstr "Schicht-Nummerierung auf jeden Teil gravieren (Standard: an)"
 
-msgid "Number of registration holes for alignment dowels (0-2); placed at the position with the best coverage across all layers (default: 0)"
-msgstr "Anzahl Passlöcher für Ausrichtungs-Dowel (0-2); Position mit größter Abdeckung über alle Schichten (Standard: 0)"
+msgid "Cut registration holes into the layers for aligning the stack during assembly; hole count and positions are chosen automatically, --hole-position overrides (default: off)"
+msgstr "Passlöcher zum Ausrichten des Stapels beim Zusammenbau in die Schichten schneiden; Anzahl und Positionen werden automatisch gewählt, --hole-position überschreibt (Standard: aus)"
 
 msgid "Diameter of the registration holes in mm (default: 4)"
 msgstr "Durchmesser der Passlöcher in mm (Standard: 4)"
-
-msgid "Minimum centre-to-centre distance between two registration holes in mm (default: 3x --hole-diameter)"
-msgstr "Mindestabstand der Löcher (Zentrum zu Zentrum) in mm (Standard: 3x --hole-diameter)"
 
 msgid "Color of the cut contours (#RRGGBB or a name like red/blue, default: red)"
 msgstr "Farbe der Schnittkonturen (#RRGGBB oder Name wie red/blue, Standard: red)"
@@ -97,9 +94,6 @@ msgstr "Sprache für Ausgaben (Standard: auto = Umgebungsvariable)"
 msgid "--thickness must be greater than 0."
 msgstr "--thickness muss größer als 0 sein."
 
-msgid "--holes only accepts 0, 1 or 2."
-msgstr "--holes nur 0, 1 oder 2."
-
 msgid "No cut contours produced – is the model extended along Z?"
 msgstr "Keine Schnittkonturen erzeugt – ist das Modell entlang Z ausgedehnt?"
 
@@ -109,8 +103,14 @@ msgstr "WARNUNG: Keine Position für Passlöcher gefunden, die in mindestens ein
 msgid "Registration holes placed in {n} of {m} layers."
 msgstr "Passlöcher in {n} von {m} Schichten gesetzt."
 
-msgid "Note: {n} layers (mostly near the tip) have no room for the holes – align and glue these by hand during assembly."
-msgstr "Hinweis: {n} Schichten (v. a. nahe der Spitze) haben keinen Platz für die Löcher – diese beim Zusammenbau ausgerichtet kleben."
+msgid "Note: {n} layers have no room for the holes – align and glue these by hand during assembly."
+msgstr "Hinweis: {n} Schichten haben keinen Platz für die Löcher – diese beim Zusammenbau ausgerichtet kleben."
+
+msgid "Registration holes: {n} segment(s), drilled in {d} of {m} layers."
+msgstr "Passlöcher: {n} Segment(e), in {d} von {m} Schichten gebohrt."
+
+msgid "  segment {i}: layers {a}-{b} ({k} hole(s), dowel length {l:.0f} mm)"
+msgstr "  Segment {i}: Schichten {a}-{b} ({k} Loch/Löcher, Dübellänge {l:.0f} mm)"
 
 msgid "{n} cardboard sheet(s) of {w} x {h} mm"
 msgstr "{n} Kartonbogen(n) à {w} x {h} mm"
@@ -179,8 +179,8 @@ msgstr "{n} Teil(e) passen nicht auf den Bogen ({uw:.1f} x {uh:.1f} mm nutzbar),
 msgid "trimesh needs the missing module '{mod}' for polygon handling – install it with: pip install {mod}"
 msgstr "trimesh benötigt das fehlende Modul '{mod}' für die Polygonverarbeitung – installiere es mit: pip install {mod}"
 
-msgid "Manual registration hole position(s) in model coordinates as x,y; two positions separated by ';' (default: automatic placement)"
-msgstr "Manuelle Position(en) der Passlöcher in Modellkoordinaten als x,y; zwei Positionen mit ';' trennen (Standard: automatische Platzierung)"
+msgid "Manual registration hole position(s) in model coordinates as x,y; two positions separated by ';' (overrides the automatic placement)"
+msgstr "Manuelle Position(en) der Passlöcher in Modellkoordinaten als x,y; zwei Positionen mit ';' trennen (überschreibt die automatische Platzierung)"
 
 msgid "POS"
 msgstr "POSITION"

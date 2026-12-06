@@ -668,20 +668,50 @@ def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     return positions
 
 
-def _best_hole_pair(parts: list[Part], min_d: float,
-                    rad: float) -> list[tuple[float, float]] | None:
-    """Grid search for the hole pair carried by the most layers.
+def _lead_bits(mask: int) -> int:
+    """Number of consecutive set bits starting at bit 0."""
+    n = 0
+    while mask & 1:
+        n += 1
+        mask >>= 1
+    return n
 
-    A layer carries the pair when its contour, eroded by the clearance
-    zone, contains both hole centres. The search runs on a coarse grid
-    over the model footprint (both hole axes are free) with pruning, so
-    it stays fast even for large models. Centre-to-centre distance stays
-    at least min_d."""
-    eros = [p.polygon.buffer(-rad, resolution=16) for p in parts]
-    minx = min(p.polygon.bounds[0] for p in parts)
-    maxx = max(p.polygon.bounds[2] for p in parts)
-    miny = min(p.polygon.bounds[1] for p in parts)
-    maxy = max(p.polygon.bounds[3] for p in parts)
+
+def _is_circular(polygon: Polygon, tol: float = 0.02) -> bool:
+    """True when the outer contour is a circle, i.e. the layer is
+    rotationally symmetric and a single dowel prevents any unwanted
+    relative movement."""
+    ext = polygon.exterior
+    length = ext.length
+    if length <= 0:
+        return False
+    c = polygon.centroid
+    rmin, rmax = math.inf, 0.0
+    for i in range(72):
+        pt = ext.interpolate(length * i / 72.0)
+        rr = math.hypot(pt.x - c.x, pt.y - c.y)
+        rmin = min(rmin, rr)
+        rmax = max(rmax, rr)
+    return rmax > 0 and (rmax - rmin) / rmax <= tol
+
+
+def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
+                         count: int,
+                         forbid: list[tuple[float, float, float]] | None = None
+                         ) -> tuple[list[tuple[float, float]] | None, int]:
+    """Grid search for hole positions carried by the longest contiguous run
+    of layers starting at the first (bottom-most) layer of `sub`.
+
+    A layer carries the positions when its contour, eroded by the clearance
+    zone, contains all hole centres. `forbid` lists (x, y, dist) keep-outs
+    used on transition layers, so a new hole set never touches the holes of
+    the segment below. Returns (positions, number of leading layers) or
+    (None, 0). Ties keep the largest centre distance."""
+    eros = [p.polygon.buffer(-rad, resolution=16) for p in sub]
+    minx = min(p.polygon.bounds[0] for p in sub)
+    maxx = max(p.polygon.bounds[2] for p in sub)
+    miny = min(p.polygon.bounds[1] for p in sub)
+    maxy = max(p.polygon.bounds[3] for p in sub)
     span = max(maxx - minx, maxy - miny, 1.0)
     step = max(2.5, math.sqrt(span * span / 8000.0))
     xs = np.arange(minx + rad, maxx - rad + step, step)
@@ -695,9 +725,27 @@ def _best_hole_pair(parts: list[Part], min_d: float,
             for j in np.nonzero(shapely.contains_xy(e, xf, yf))[0]:
                 masks[j] |= bit
         bit <<= 1
+    if forbid:
+        ok = np.ones(xf.shape, dtype=bool)
+        for fx, fy, fd in forbid:
+            ok &= (xf - fx) ** 2 + (yf - fy) ** 2 >= fd * fd
+        for j in np.nonzero(~ok)[0]:
+            masks[j] = 0
+    if count == 1:
+        best_j, best_lead, best_bc = -1, 0, -1
+        for j, m in enumerate(masks):
+            if not m:
+                continue
+            lead = _lead_bits(m)
+            bc = m.bit_count()
+            if lead > best_lead or (lead == best_lead and bc > best_bc):
+                best_j, best_lead, best_bc = j, lead, bc
+        if best_j < 0:
+            return None, 0
+        return [(float(xf[best_j]), float(yf[best_j]))], best_lead
     order = sorted(range(len(masks)), key=lambda j: masks[j].bit_count(),
                    reverse=True)
-    best = None  # (layers carrying both, distance^2, index a, index b)
+    best = None  # (leading layers, distance^2, index a, index b)
     for ii, a in enumerate(order):
         if best is not None and masks[a].bit_count() < best[0]:
             break
@@ -710,70 +758,79 @@ def _best_hole_pair(parts: list[Part], min_d: float,
             d2 = dx * dx + dy * dy
             if d2 < min_d * min_d:
                 continue
-            s = (masks[a] & masks[b]).bit_count()
-            if best is None or s > best[0] or (s == best[0] and d2 > best[1]):
-                best = (s, d2, a, b)
+            lead = _lead_bits(masks[a] & masks[b])
+            if best is None or lead > best[0] or (lead == best[0] and d2 > best[1]):
+                best = (lead, d2, a, b)
     if best is None:
-        return None
+        return None, 0
     _, _, a, b = best
-    return [(float(xf[a]), float(yf[a])), (float(xf[b]), float(yf[b]))]
+    return [(float(xf[a]), float(yf[a])), (float(xf[b]), float(yf[b]))], best[0]
+
+
+def plan_hole_segments(parts: list[Part], diameter: float
+                       ) -> list[tuple[int, int, list[tuple[float, float]]]]:
+    """Plan registration holes bottom-up as one or more segments.
+
+    Each segment is a set of 1 hole (rotationally symmetric bodies) or 2
+    holes (as far apart as possible) carried by a contiguous run of layers;
+    a dowel only works when every layer between its bottom and top layer
+    carries it. The first layer of every following segment is the last
+    drilled layer of the previous one (the transition layer carries both
+    hole sets, anchoring the new dowels in the lower stack).
+
+    For rotationally symmetric bodies a single-hole plan is preferred, but
+    only when it does not need more segments than a two-hole plan (a hollow
+    interior can make a single centric hole infeasible). Layers that no
+    segment covers stay un-drilled. Returns a list of
+    (first_layer, last_layer, positions)."""
+    if diameter <= 0 or not parts:
+        return []
+    r = diameter / 2.0
+    rad = r + 0.5
+    keep_out = diameter + 1.0
+    top_layer = parts[-1].layer
+
+    def build(count: int) -> list[tuple[int, int, list[tuple[float, float]]]]:
+        segments: list[tuple[int, int, list[tuple[float, float]]]] = []
+        idx = 0
+        while idx < len(parts):
+            forbid = None
+            if segments:
+                forbid = [(x, y, keep_out)
+                          for x, y in segments[-1][2]]
+            positions, lead = _best_hole_positions(
+                parts[idx:], rad, 3.0 * diameter, count, forbid)
+            if positions is None:
+                break
+            l_start = parts[idx].layer
+            l_end = parts[min(idx + lead, len(parts)) - 1].layer
+            segments.append((l_start, l_end, positions))
+            if lead < 2 or l_end >= top_layer:
+                break
+            idx = idx + lead - 1
+        return segments
+
+    if all(_is_circular(p.polygon) for p in parts):
+        plan1 = build(1)
+        plan2 = build(2)
+        return plan1 if len(plan1) <= len(plan2) else plan2
+    return build(2)
 
 
 def registration_holes(count: int, diameter: float, parts: list[Part],
-                       hole_distance: float | None = None,
                        positions: list[tuple[float, float]] | None = None
                        ) -> tuple[list[Polygon] | None, int]:
-    """Place registration holes in model coordinates. With positions given,
-    they are used directly (a single given position is mirrored for two
-    holes). Otherwise a single hole goes to the position with the best
-    coverage across all layers; a hole pair goes to the position carried
-    by the largest number of layers (both hole axes free). Two holes keep
-    a centre-to-centre distance of at least hole_distance (default: 3x
-    the diameter). Layers are drilled only when all holes fit entirely
+    """Drill the manually given --hole-position holes. A single given
+    position is mirrored into a second hole one default distance (3x the
+    diameter) away. Layers are drilled only when all holes fit entirely
     (see subtract_holes). Returns (holes or None, number of layers they
     fit into)."""
-    if count <= 0 or diameter <= 0 or not parts:
+    if count <= 0 or diameter <= 0 or not parts or not positions:
         return None, 0
     r = diameter / 2.0
-    rad = r + 0.5
-    min_d = hole_distance if hole_distance and hole_distance > 0 else 3.0 * diameter
-
-    if positions:
-        if count == 1:
-            positions = positions[:1]
-        elif len(positions) == 1:
-            cx, cy = positions[0]
-            positions = [(cx, cy), (cx + min_d, cy)]
-        holes = [Point(x, y).buffer(r, resolution=32) for x, y in positions]
-        placed = sum(1 for part in parts
-                     if all(part.polygon.covers(h) for h in holes))
-        if placed == 0:
-            return None, 0
-        return holes, placed
-
-    if count == 1:
-        candidates = set()
-        for part in parts:
-            poly = part.polygon
-            c = poly.centroid
-            candidates.add((round(c.x, 1), round(c.y, 1)))
-            for x, y in poly.exterior.coords:
-                candidates.add((round(x, 1), round(y, 1)))
-
-        def coverage(x: float, y: float) -> int:
-            zone = Point(x, y).buffer(rad, resolution=16)
-            return sum(1 for p in parts if p.polygon.covers(zone))
-
-        best_single = max(coverage(x, y) for x, y in candidates)
-        if best_single == 0:
-            return None, 0
-        cx, cy = max(candidates, key=lambda pt: coverage(*pt))
-        positions = [(cx, cy)]
-    else:
-        positions = _best_hole_pair(parts, min_d, rad)
-        if positions is None:
-            return None, 0
-
+    if len(positions) == 1 and count > 1:
+        cx, cy = positions[0]
+        positions = [(cx, cy), (cx + 3.0 * diameter, cy)]
     holes = [Point(x, y).buffer(r, resolution=32) for x, y in positions]
     placed = sum(1 for part in parts
                  if all(part.polygon.covers(h) for h in holes))
@@ -1002,19 +1059,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Write each part as its own numbered file with a "
                                "tight viewBox and transparent background instead "
                                "of nesting parts on sheets (default: off)"))
-    parser.add_argument("--holes", type=int, default=0, metavar=_("COUNT"),
-                        help=_("Number of registration holes for alignment dowels "
-                               "(0-2); placed at the position with the best coverage "
-                               "across all layers (default: 0)"))
+    parser.add_argument("--holes", action=argparse.BooleanOptionalAction,
+                        default=False,
+                        help=_("Cut registration holes into the layers for "
+                               "aligning the stack during assembly; hole count "
+                               "and positions are chosen automatically, "
+                               "--hole-position overrides (default: off)"))
     parser.add_argument("--hole-diameter", type=float, default=4.0, metavar=_("MM"),
                         help=_("Diameter of the registration holes in mm (default: 4)"))
-    parser.add_argument("--hole-distance", type=float, default=None, metavar=_("MM"),
-                        help=_("Minimum centre-to-centre distance between two "
-                               "registration holes in mm (default: 3x --hole-diameter)"))
     parser.add_argument("--hole-position", type=str, default=None, metavar=_("POS"),
                         help=_("Manual registration hole position(s) in model "
                                "coordinates as x,y; two positions separated by ';' "
-                               "(default: automatic placement)"))
+                               "(overrides the automatic placement)"))
     parser.add_argument("--cut-color", type=str, default="#FF0000", metavar=_("COLOR"),
                         help=_("Color of the cut contours (#RRGGBB or a name like "
                                "red/blue, default: red)"))
@@ -1062,8 +1118,6 @@ def main(argv=None):
 
     if args.thickness <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))
-    if not 0 <= args.holes <= 2:
-        raise SystemExit(_("--holes only accepts 0, 1 or 2."))
     if args.workers < 0:
         raise SystemExit(_("--workers only accepts values >= 0."))
 
@@ -1073,36 +1127,70 @@ def main(argv=None):
         raise SystemExit(_("No cut contours produced – is the model extended along Z?"))
     parts = apply_kerf(parts, args.kerf)
 
-    holes = None
     positions = parse_hole_positions(args.hole_position) if args.hole_position else None
-    hole_count = args.holes if args.holes > 0 else (len(positions) if positions else 0)
-    if hole_count:
-        holes, hole_parts = registration_holes(
-            hole_count, args.hole_diameter, parts, args.hole_distance, positions)
-        if holes is None:
-            if positions:
+    if args.holes or positions:
+        if positions:
+            holes, hole_parts = registration_holes(
+                len(positions), args.hole_diameter, parts, positions)
+            if holes is None:
                 print(
                     _("WARNING: the requested hole position does not fit "
                       "entirely into any layer – no holes cut."),
                     file=sys.stderr,
                 )
             else:
+                parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes))
+                         for p in parts]
+                print(_("Registration holes placed in {n} of {m} layers.").format(
+                    n=hole_parts, m=len(parts)))
+                if hole_parts < len(parts):
+                    print(
+                        _("Note: {n} layers have no room for the holes – align and "
+                          "glue these by hand during assembly.").format(
+                              n=len(parts) - hole_parts),
+                        file=sys.stderr,
+                    )
+        else:
+            plan = plan_hole_segments(parts, args.hole_diameter)
+            if not plan:
                 print(
                     _("WARNING: no position found for the registration holes that fits "
                       "entirely into at least one layer – no holes cut."),
                     file=sys.stderr,
                 )
-        else:
-            parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes)) for p in parts]
-            print(_("Registration holes placed in {n} of {m} layers.").format(
-                n=hole_parts, m=len(parts)))
-            if hole_parts < len(parts):
-                print(
-                    _("Note: {n} layers (mostly near the tip) have no room for the "
-                      "holes – align and glue these by hand during assembly.").format(
-                          n=len(parts) - hole_parts),
-                    file=sys.stderr,
-                )
+            else:
+                holes_by_layer = {}
+                for l0, l1, seg_positions in plan:
+                    for layer in range(l0, l1 + 1):
+                        holes_by_layer.setdefault(layer, []).extend(seg_positions)
+                r = args.hole_diameter / 2.0
+                drilled = 0
+                drilled_parts = []
+                for p in parts:
+                    seg_positions = holes_by_layer.get(p.layer)
+                    if seg_positions:
+                        hole_polys = [Point(x, y).buffer(r, resolution=32)
+                                      for x, y in seg_positions]
+                        if all(p.polygon.covers(h) for h in hole_polys):
+                            p = Part(p.layer, p.z,
+                                     subtract_holes(p.polygon, hole_polys))
+                            drilled += 1
+                    drilled_parts.append(p)
+                parts = drilled_parts
+                print(_("Registration holes: {n} segment(s), drilled in {d} of {m} "
+                        "layers.").format(n=len(plan), d=drilled, m=len(parts)))
+                for i, (l0, l1, seg_positions) in enumerate(plan, 1):
+                    print(_("  segment {i}: layers {a}-{b} ({k} hole(s), dowel "
+                            "length {l:.0f} mm)").format(
+                                i=i, a=l0, b=l1, k=len(seg_positions),
+                                l=(l1 - l0 + 1) * args.thickness))
+                if drilled < len(parts):
+                    print(
+                        _("Note: {n} layers have no room for the holes – align and "
+                          "glue these by hand during assembly.").format(
+                              n=len(parts) - drilled),
+                        file=sys.stderr,
+                    )
 
     if args.layers:
         selected = set(parse_layers(args.layers))
