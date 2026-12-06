@@ -786,8 +786,8 @@ def plan_hole_segments(parts: list[Part], diameter: float
     if diameter <= 0 or not parts:
         return []
     r = diameter / 2.0
-    rad = r + 0.5
-    keep_out = diameter + 1.0
+    rad = r + 1.5
+    keep_out = diameter + 2.0
     top_layer = parts[-1].layer
 
     def build(count: int) -> list[tuple[int, int, list[tuple[float, float]]]]:
