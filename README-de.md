@@ -31,13 +31,14 @@ dagegen nicht verwendet werden.
 python3 slicer.py modell.stl --thickness 2 --format dxf svg --output-dir out
 ```
 
-Es entstehen Dateien wie `out/L20-L48.dxf`, `out/L20-L48.svg`,
-`out/L19-L35.dxf` … – ein Dateipaar pro Kartonbogen, mit bereits
-verteilten (genesteten) Teilen. Der Dateiname enthält den Bereich der
-Schichten auf diesem Bogen (`L07.svg` = der Bogen mit nur Schicht 7), so dass
+Es entstehen Dateien wie `out/L20+48.dxf`, `out/L20+48.svg`,
+`out/L19+35+76.dxf` … – ein Dateipaar pro Kartonbogen, mit bereits
+verteilten (genesteten) Teilen. Der Dateiname listet jeden auf diesem Bogen
+enthaltenen Schicht auf (`L07.svg` = der Bogen mit nur Schicht 7), so dass
 sofort erkennbar ist, welche Schichten auf welchem Bogen geschnitten werden.
-Falls zwei Bögen zufällig denselben Schichtbereich abdecken, wird zur
-Unterscheidung die Bogennummer angehängt (z. B. `L10-L20_02.svg`).
+Nur bei sehr vollen Bögen, bei denen das Aufzählen aller Schichten den
+Dateinamen zu lang für das Dateisystem machen würde, fällt der Name auf
+erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 
 ### Wichtige Parameter
 
