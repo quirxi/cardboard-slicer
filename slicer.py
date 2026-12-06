@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1128,13 +1129,16 @@ def main(argv=None):
     print(_("{n} cardboard sheet(s) of {w} x {h} mm").format(
         n=len(sheets), w=args.sheet_width, h=args.sheet_height))
 
+    tags = []
     for sheet in sheets:
         layers = sorted({p.part.layer for p in sheet.parts})
         if len(layers) == 1:
-            layer_tag = f"L{layers[0]:02d}"
+            tags.append(f"L{layers[0]:02d}")
         else:
-            layer_tag = f"L{layers[0]:02d}-L{layers[-1]:02d}"
-        stem = f"sheet_{sheet.index:02d}_{layer_tag}"
+            tags.append(f"L{layers[0]:02d}-L{layers[-1]:02d}")
+    tag_counts = Counter(tags)
+    for sheet, tag in zip(sheets, tags):
+        stem = tag if tag_counts[tag] == 1 else f"{tag}_{sheet.index:02d}"
         if "dxf" in args.format:
             export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label,
                        cut_color, label_color)
@@ -1142,8 +1146,7 @@ def main(argv=None):
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
                        args.sheet_height, args.thickness, args.label,
                        cut_color, label_color)
-        print(_("  {stem}: {n} parts (layers {a}–{b})").format(
-            stem=stem, n=len(sheet.parts), a=layers[0], b=layers[-1]))
+        print(_("  {stem}: {n} part(s)").format(stem=stem, n=len(sheet.parts)))
     print(_("Done: output in {d}/").format(d=args.output_dir))
 
 
