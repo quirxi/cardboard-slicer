@@ -544,6 +544,100 @@ def nest_parallel(parts: list[Part], sheet_w: float, sheet_h: float,
     return best[1]
 
 
+def parse_layers(text: str) -> list[int]:
+    """Parse a --layers value like '1,3,7-10' into a sorted layer list."""
+    layers = set()
+    for chunk in text.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "-" in chunk:
+            try:
+                a_s, b_s = chunk.split("-", 1)
+                a, b = int(a_s), int(b_s)
+            except ValueError:
+                raise SystemExit(
+                    _("Invalid --layers '{v}' – expected comma-separated "
+                      "layers or ranges like '1,3,7-10'").format(v=text))
+            if a > b:
+                a, b = b, a
+            layers.update(range(a, b + 1))
+        else:
+            try:
+                layers.add(int(chunk))
+            except ValueError:
+                raise SystemExit(
+                    _("Invalid --layers '{v}' – expected comma-separated "
+                      "layers or ranges like '1,3,7-10'").format(v=text))
+    if not layers:
+        raise SystemExit(
+            _("Invalid --layers '{v}' – expected comma-separated "
+              "layers or ranges like '1,3,7-10'").format(v=text))
+    return sorted(layers)
+
+
+def export_single_part_dxf(part: Part, path: Path, label: bool, thickness: float,
+                           cut_color: str = "#FF0000",
+                           label_color: str = "#0000FF"):
+    """Export one part as its own DXF, translated to the origin (y-up)."""
+    doc = ezdxf.new("R2010", setup=True)
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+    doc.layers.add("CUT", color=hex_to_aci(cut_color))
+    doc.layers.add("LABEL", color=hex_to_aci(label_color))
+    poly = part.polygon
+    minx, miny, _, _ = poly.bounds
+    _add_polygon_dxf(msp, poly, -minx, -miny)
+    if label:
+        placement = label_placement(poly, part, thickness)
+        if placement is not None:
+            text, fs, lx, ly = placement
+            msp.add_text(
+                text,
+                dxfattribs={"layer": "LABEL", "height": fs},
+            ).set_placement((lx - minx, ly - miny),
+                            align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    doc.saveas(path)
+
+
+def export_single_part_svg(part: Part, path: Path, label: bool, thickness: float,
+                           cut_color: str = "#FF0000",
+                           label_color: str = "#0000FF"):
+    """Export one part as its own SVG with a tight viewBox, transparent
+    background and the usual y-flip (model/DXF y-up, SVG y-down)."""
+    pad = 2.0
+    minx, miny, maxx, maxy = part.polygon.bounds
+    w = maxx - minx + 2 * pad
+    h = maxy - miny + 2 * pad
+    dx, dy = pad - minx, pad - miny
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+        f'width="{w:.3f}mm" height="{h:.3f}mm" viewBox="0 0 {w:.3f} {h:.3f}">',
+        f'<title>Cardboard part layer {part.layer:02d}</title>',
+        f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (cut)" '
+        f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
+        _polygon_svg(part.polygon, dx, dy, h),
+        '</g>',
+    ]
+    if label:
+        lines.append(
+            f'<g id="LABEL" inkscape:groupmode="layer" '
+            f'inkscape:label="LABEL (engrave)" fill="{label_color}" '
+            f'stroke="none" font-family="sans-serif" font-size="4" '
+            f'text-anchor="middle" dominant-baseline="central">')
+        placement = label_placement(part.polygon, part, thickness)
+        if placement is not None:
+            text, fs, lx, ly = placement
+            cx, cy = lx + dx, h - (ly + dy)
+            lines.append(
+                f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>')
+        lines.append('</g>')
+    lines.append('</svg>')
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
     positions = []
@@ -888,6 +982,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Scale the model to a target height in mm"))
     parser.add_argument("--label", action=argparse.BooleanOptionalAction, default=True,
                         help=_("Engrave layer numbering on every part (default: on)"))
+    parser.add_argument("--layers", type=str, default=None, metavar=_("LAYERS"),
+                        help=_("Only export these layers, e.g. '1,3,7-10' – for "
+                               "re-cutting single contours (default: all layers)"))
+    parser.add_argument("--single-parts", action=argparse.BooleanOptionalAction,
+                        default=False,
+                        help=_("Write each part as its own numbered file with a "
+                               "tight viewBox and transparent background instead "
+                               "of nesting parts on sheets (default: off)"))
     parser.add_argument("--holes", type=int, default=0, metavar=_("COUNT"),
                         help=_("Number of registration holes for alignment dowels "
                                "(0-2); placed at the position with the best coverage "
@@ -974,6 +1076,43 @@ def main(argv=None):
                     file=sys.stderr,
                 )
 
+    if args.layers:
+        selected = set(parse_layers(args.layers))
+        existing = {p.layer for p in parts}
+        missing = sorted(selected - existing)
+        if missing:
+            shown = ", ".join(str(l) for l in missing[:10])
+            if len(missing) > 10:
+                shown += f", … ({len(missing)} total)"
+            print(_("WARNING: layers {layers} do not exist – ignored.").format(
+                layers=shown), file=sys.stderr)
+        parts = [p for p in parts if p.layer in selected]
+        if not parts:
+            raise SystemExit(_("--layers: none of the selected layers exists "
+                               "(model has {n} layers).").format(
+                                   n=max(existing)))
+
+    cut_color = normalize_color(args.cut_color, "--cut-color")
+    label_color = normalize_color(args.label_color, "--label-color")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.single_parts:
+        order = sorted(range(len(parts)), key=lambda i: (parts[i].layer, i))
+        for rank, i in enumerate(order, 1):
+            part = parts[i]
+            stem = args.output_dir / f"part_{rank:03d}_L{part.layer:02d}"
+            if "dxf" in args.format:
+                export_single_part_dxf(part, stem.with_suffix(".dxf"),
+                                       args.label, args.thickness,
+                                       cut_color, label_color)
+            if "svg" in args.format:
+                export_single_part_svg(part, stem.with_suffix(".svg"),
+                                       args.label, args.thickness,
+                                       cut_color, label_color)
+        print(_("Wrote files for {n} part(s) to {d}/").format(
+            n=len(order), d=args.output_dir))
+        return
+
     workers = args.workers or max(1, (os.cpu_count() or 2) - 2)
     if workers <= 1 or len(NEST_VARIANTS) <= 1:
         sheets = nest(parts, args.sheet_width, args.sheet_height, args.margin,
@@ -984,10 +1123,6 @@ def main(argv=None):
     print(_("{n} cardboard sheet(s) of {w} x {h} mm").format(
         n=len(sheets), w=args.sheet_width, h=args.sheet_height))
 
-    cut_color = normalize_color(args.cut_color, "--cut-color")
-    label_color = normalize_color(args.label_color, "--label-color")
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     for sheet in sheets:
         stem = f"sheet_{sheet.index:02d}"
         if "dxf" in args.format:

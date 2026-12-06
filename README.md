@@ -46,6 +46,8 @@ This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dx
 | `--scale` | Scale the model uniformly (factor) | – |
 | `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
+| `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the registration holes stay at the position of the full run | all |
+| `--single-parts` | One numbered file per part (tight viewBox, transparent background) instead of nested sheets – e.g. `part_001_L020.svg` | off |
 | `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position carried by the most layers | `0` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |
@@ -76,6 +78,19 @@ With kerf compensation for a 0.2 mm laser beam and custom colors
 python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --label-color orange
 ```
 
+Re-cut a single damaged layer, as its own file (skips nesting entirely):
+
+```bash
+python3 slicer.py model.stl --thickness 5 --layers 12 --single-parts --holes 2 --format svg
+```
+
+Export every part as an individual numbered file for script-driven laser
+automation (one file per part per format, transparent SVG background):
+
+```bash
+python3 slicer.py model.stl --thickness 5 --single-parts
+```
+
 ## How it works
 
 1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
@@ -103,6 +118,10 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
    when gluing.
 6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
    **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
+   With `--layers` only the selected layers are exported (holes stay at the
+   position computed from the full model, so re-cut parts fit the same dowels);
+   with `--single-parts` each part becomes its own numbered file without a
+   sheet, ready for scripted laser workflows.
 
 ### Color convention for laser software
 

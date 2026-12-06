@@ -202,3 +202,24 @@ msgstr "Nesting: beste Strategie {i} von {k}: {n} Bogen/Bögen in {t:.1f} s"
 
 msgid "--workers only accepts values >= 0."
 msgstr "--workers akzeptiert nur Werte ≥ 0."
+
+msgid "Only export these layers, e.g. '1,3,7-10' – for re-cutting single contours (default: all layers)"
+msgstr "Nur diese Ebenen exportieren, z. B. '1,3,7-10' – zum Nachschneiden einzelner Konturen (Standard: alle Ebenen)"
+
+msgid "LAYERS"
+msgstr "EBENEN"
+
+msgid "Write each part as its own numbered file with a tight viewBox and transparent background instead of nesting parts on sheets (default: off)"
+msgstr "Jedes Teil als eigene nummerierte Datei mit engem ViewBox und transparentem Hintergrund schreiben statt die Teile auf Bögen zu nesten (Standard: aus)"
+
+msgid "Invalid --layers '{v}' – expected comma-separated layers or ranges like '1,3,7-10'"
+msgstr "Ungültiges --layers '{v}' – erwartet werden kommaseparierte Ebenen oder Bereiche wie '1,3,7-10'"
+
+msgid "--layers: none of the selected layers exists (model has {n} layers)."
+msgstr "--layers: Keine der gewählten Ebenen existiert (das Modell hat {n} Ebenen)."
+
+msgid "WARNING: layers {layers} do not exist – ignored."
+msgstr "WARNUNG: Die Ebenen {layers} existieren nicht – ignoriert."
+
+msgid "Wrote files for {n} part(s) to {d}/"
+msgstr "Dateien für {n} Teil(e) nach {d}/ geschrieben"
