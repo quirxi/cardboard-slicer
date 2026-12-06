@@ -53,7 +53,7 @@ name falls back to first and last layer (e.g. `L13-L75.svg`).
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
-| `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
+| `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
@@ -114,8 +114,10 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    the layout with the fewest sheets wins, and ties keep the default strategy
    so results stay reproducible.
 5. **Registration holes** – with `--holes` the layers are drilled automatically in
-   one or more **segments**: rotationally symmetric bodies (circular cross
-   sections) get a single dowel, everything else a pair of holes as far apart as
+   one or more **segments**: solid rotationally symmetric bodies (circular,
+   cavity-free cross sections) get a single dowel, everything else – including
+   hollow rotationally symmetric bodies, where a single off-centre dowel would
+   let the layers tilt out of the stacking plane – a pair of holes as far apart as
    possible. Each segment is carried by a contiguous run of layers; where the
    model changes too much (overhangs, narrowing tip), the next segment starts at
    the last drilled layer of the previous one – the **transition layer carries
