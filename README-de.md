@@ -48,7 +48,7 @@ Es entstehen Dateien wie `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.d
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; die Passlöcher bleiben an der Position des Gesamtlaufs | alle |
-| `--single-parts` | Eine nummerierte Datei pro Teil (enger ViewBox, transparenter Hintergrund) statt genesteter Bögen – z. B. `part_001_L020.svg` | aus |
+| `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
 | `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit der größten Anzahl tragender Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
