@@ -1129,7 +1129,12 @@ def main(argv=None):
         n=len(sheets), w=args.sheet_width, h=args.sheet_height))
 
     for sheet in sheets:
-        stem = f"sheet_{sheet.index:02d}"
+        layers = sorted({p.part.layer for p in sheet.parts})
+        if len(layers) == 1:
+            layer_tag = f"L{layers[0]:02d}"
+        else:
+            layer_tag = f"L{layers[0]:02d}-L{layers[-1]:02d}"
+        stem = f"sheet_{sheet.index:02d}_{layer_tag}"
         if "dxf" in args.format:
             export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label,
                        cut_color, label_color)
@@ -1137,9 +1142,8 @@ def main(argv=None):
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
                        args.sheet_height, args.thickness, args.label,
                        cut_color, label_color)
-        layers = [p.part.layer for p in sheet.parts]
         print(_("  {stem}: {n} parts (layers {a}–{b})").format(
-            stem=stem, n=len(sheet.parts), a=min(layers), b=max(layers)))
+            stem=stem, n=len(sheet.parts), a=layers[0], b=layers[-1]))
     print(_("Done: output in {d}/").format(d=args.output_dir))
 
 
