@@ -50,6 +50,7 @@ Es entstehen Dateien wie `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.d
 | `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
+| `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20` | automatisch |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
 | `--lang` | Sprache der Ausgaben: `auto`, `en`, `de` | `auto` |

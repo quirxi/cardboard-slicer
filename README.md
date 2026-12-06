@@ -49,6 +49,7 @@ This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dx
 | `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position with the best coverage across all layers | `0` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |
+| `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20` | automatic |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
 | `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
 | `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
