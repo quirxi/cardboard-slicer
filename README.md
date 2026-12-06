@@ -47,7 +47,7 @@ This creates files like `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.dx
 | `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the registration holes stay at the position of the full run | all |
-| `--single-parts` | One numbered file per part (tight viewBox, transparent background) instead of nested sheets – e.g. `part_001_L020.svg` | off |
+| `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
 | `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position carried by the most layers | `0` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |

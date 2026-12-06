@@ -112,7 +112,11 @@ def load_mesh(path: Path, scale: float | None, target_height: float | None) -> t
 
 
 def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
-    """Cut the mesh into horizontal layers at the mid-plane of each sheet."""
+    """Cut the mesh into horizontal layers at the mid-plane of each sheet.
+
+    Part.z is the layer height above the model base (bottom = 0), so labels
+    are meaningful even when the model is not positioned at z = 0.
+    """
     z_min, z_max = float(mesh.bounds[0][2]), float(mesh.bounds[1][2])
     count = max(1, math.ceil((z_max - z_min) / thickness - 1e-9))
     parts: list[Part] = []
@@ -137,7 +141,8 @@ def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
                 _("trimesh needs the missing module '{mod}' for polygon handling – "
                   "install it with: pip install {mod}").format(mod=mod))
         for polygon in closed:
-            parts.append(Part(layer=i + 1, z=z_mid, polygon=orient(polygon, 1.0)))
+            parts.append(Part(layer=i + 1, z=z_mid - z_min,
+                              polygon=orient(polygon, 1.0)))
         if not planar.polygons_full:
             print(_("  Layer {n}: empty (skipped)").format(n=i + 1), file=sys.stderr)
     print(_("{layers} layers, {parts} contour parts cut.").format(
@@ -1100,7 +1105,7 @@ def main(argv=None):
         order = sorted(range(len(parts)), key=lambda i: (parts[i].layer, i))
         for rank, i in enumerate(order, 1):
             part = parts[i]
-            stem = args.output_dir / f"part_{rank:03d}_L{part.layer:02d}"
+            stem = args.output_dir / f"{rank:03d}"
             if "dxf" in args.format:
                 export_single_part_dxf(part, stem.with_suffix(".dxf"),
                                        args.label, args.thickness,
