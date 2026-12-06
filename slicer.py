@@ -763,8 +763,58 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
                 best = (lead, d2, a, b)
     if best is None:
         return None, 0
-    _, _, a, b = best
-    return [(float(xf[a]), float(yf[a])), (float(xf[b]), float(yf[b]))], best[0]
+    lead, _, a, b = best
+    pa, pb = _refine_hole_pair(
+        np.array(eros[:lead], dtype=object), (float(xf[a]), float(yf[a])),
+        (float(xf[b]), float(yf[b])), min_d, forbid, step)
+    return [pa, pb], lead
+
+
+def _refine_hole_pair(eros: list, pa: tuple[float, float],
+                      pb: tuple[float, float], min_d: float,
+                      forbid: list[tuple[float, float, float]] | None,
+                      step: float
+                      ) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Local hill-climbing refinement of a hole pair after the grid search.
+
+    The grid quantizes candidate positions, so the returned pair is only
+    maximal on the grid. This moves each centre by decreasing steps in 8
+    directions to push the centres further apart while both stay inside
+    every eroded contour in `eros` (the layers carrying the pair) and
+    respect `min_d` and the `forbid` keep-outs. The leading-layer count of
+    the pair is never reduced, only its distance grows."""
+    def allowed(x: float, y: float) -> bool:
+        if not shapely.contains_xy(eros, x, y).all():
+            return False
+        if forbid:
+            return all((x - fx) ** 2 + (y - fy) ** 2 >= fd * fd
+                       for fx, fy, fd in forbid)
+        return True
+
+    pts = [[pa[0], pa[1]], [pb[0], pb[1]]]
+    while step >= 0.1:
+        improved = False
+        for i in (0, 1):
+            other = pts[1 - i]
+            best_d2 = (pts[i][0] - other[0]) ** 2 + (pts[i][1] - other[1]) ** 2
+            best_mv = (0.0, 0.0)
+            for ang in range(0, 360, 45):
+                rad = math.radians(ang)
+                nx = pts[i][0] + math.cos(rad) * step
+                ny = pts[i][1] + math.sin(rad) * step
+                if not allowed(nx, ny):
+                    continue
+                d2 = (nx - other[0]) ** 2 + (ny - other[1]) ** 2
+                if d2 > best_d2 and d2 >= min_d * min_d:
+                    best_d2 = d2
+                    best_mv = (math.cos(rad) * step, math.sin(rad) * step)
+            if best_mv != (0.0, 0.0):
+                pts[i][0] += best_mv[0]
+                pts[i][1] += best_mv[1]
+                improved = True
+        if not improved:
+            step /= 2.0
+    return (pts[0][0], pts[0][1]), (pts[1][0], pts[1][1])
 
 
 def plan_hole_segments(parts: list[Part], diameter: float
@@ -786,8 +836,8 @@ def plan_hole_segments(parts: list[Part], diameter: float
     if diameter <= 0 or not parts:
         return []
     r = diameter / 2.0
-    rad = r + 1.5
-    keep_out = diameter + 2.0
+    rad = r + 3.0
+    keep_out = diameter + 3.0
     top_layer = parts[-1].layer
 
     def build(count: int) -> list[tuple[int, int, list[tuple[float, float]]]]:
