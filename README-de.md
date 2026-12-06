@@ -63,6 +63,7 @@ erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
 | `--workers` | Parallele Worker-Prozesse für die Nesting-Optimierung; `0` = automatisch (alle Kerne minus 2, mindestens 1), `1` = nacheinander | `0` |
 | `--lang` | Sprache der Ausgaben: `auto`, `en`, `de` | `auto` |
+| `--version` | Version und exakten Codezustand (Git-Commit) anzeigen und beenden | – |
 
 ### Beispiele
 

@@ -61,6 +61,7 @@ name falls back to first and last layer (e.g. `L13-L75.svg`).
 | `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
 | `--workers` | Parallel worker processes for the nesting optimization; `0` = automatic (all cores minus 2, at least 1), `1` = sequential | `0` |
 | `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
+| `--version` | Show version and exact code state (git commit) and exit | – |
 
 ### Examples
 
