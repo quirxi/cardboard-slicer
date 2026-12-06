@@ -51,12 +51,11 @@ name falls back to first and last layer (e.g. `L13-L75.svg`).
 | `--scale` | Scale the model uniformly (factor) | – |
 | `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
-| `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the registration holes stay at the position of the full run | all |
+| `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
-| `--holes 0\|1\|2` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); placed at the position carried by the most layers | `0` |
+| `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
-| `--hole-distance` | Minimum hole spacing (centre to centre) in mm | 3× `--hole-diameter` |
-| `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20` | automatic |
+| `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
 | `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
 | `--workers` | Parallel worker processes for the nesting optimization; `0` = automatic (all cores minus 2, at least 1), `1` = sequential | `0` |
@@ -68,7 +67,7 @@ name falls back to first and last layer (e.g. `L13-L75.svg`).
 Cone from 2 mm cardboard, scaled to 150 mm height, with registration holes:
 
 ```bash
-python3 slicer.py cone.stl --thickness 2 --height 150 --holes 2 --hole-diameter 4
+python3 slicer.py cone.stl --thickness 2 --height 150 --holes --hole-diameter 4
 ```
 
 Large model across multiple 900 × 600 mm sheets, without engraved labels:
@@ -87,7 +86,7 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
 Re-cut a single damaged layer, as its own file (skips nesting entirely):
 
 ```bash
-python3 slicer.py model.stl --thickness 5 --layers 12 --single-parts --holes 2 --format svg
+python3 slicer.py model.stl --thickness 5 --layers 12 --single-parts --holes --format svg
 ```
 
 Export every part as an individual numbered file for script-driven laser
@@ -114,15 +113,18 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    up to 8 strategies);
    the layout with the fewest sheets wins, and ties keep the default strategy
    so results stay reproducible.
-5. **Registration holes** – optional 1–2 holes in model coordinates at the position
-   with the best coverage across all layers (a hole pair goes to the position
-   carried by the largest number of layers, both hole axes free); they therefore
-   sit at the same model position in every covered part. Layers are drilled only
-   when **all** holes fit entirely, so every drilled layer carries the same hole
-   pattern. Parts may still be rotated on the sheet for a denser packing – during
-   assembly each part is aligned by sliding it onto the dowels. Layers where the
-   holes do not fit (e.g. the cone tip) are reported and must be aligned by hand
-   when gluing.
+5. **Registration holes** – with `--holes` the layers are drilled automatically in
+   one or more **segments**: rotationally symmetric bodies (circular cross
+   sections) get a single dowel, everything else a pair of holes as far apart as
+   possible. Each segment is carried by a contiguous run of layers; where the
+   model changes too much (overhangs, narrowing tip), the next segment starts at
+   the last drilled layer of the previous one – the **transition layer carries
+   both hole sets**, so the new dowels anchor in the lower stack. The console
+   prints every segment with its dowel length (segment height). Layers that no
+   segment covers are reported and must be aligned by hand when gluing.
+   `--hole-position` overrides the automatic placement with a fixed position.
+   Parts may still be rotated on the sheet for a denser packing – during
+   assembly each part is aligned by sliding it onto the dowels.
 6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
    **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
    With `--layers` only the selected layers are exported (holes stay at the
@@ -146,9 +148,8 @@ and are **adaptive**: if “L47 z=93.0mm” does not fit, the font is shrunk fir
 then shortened to “L47” or just the number; if nothing fits, the part stays
 unlabelled. Large parts keep the 4 mm font with full information.
 
-The two registration holes keep a centre-to-centre distance of at least 3× the
-hole diameter (changeable via `--hole-distance`) so that a stable material bridge
-remains between them.
+The two registration holes of a segment are placed as far apart as possible so
+that a stable material bridge remains between them.
 
 #### Color values
 
@@ -160,7 +161,7 @@ Both parameters accept hex codes (`#RRGGBB`, hash optional) and simple names:
 quote it or drop the hash:
 
 ```bash
-python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes 2 \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes \
     --cut-color '#00FF00' --label-color orange    # correct
 python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # also correct
 python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # TRAP: bash comment
