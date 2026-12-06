@@ -21,8 +21,10 @@ from pathlib import Path
 import ezdxf
 import numpy as np
 import trimesh
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
+from shapely.affinity import translate
+from shapely.strtree import STRtree
 
 MM = 1.0
 DOMAIN = "cardboard_slicer"
@@ -177,15 +179,16 @@ def rotate_poly(poly: Polygon, deg: float) -> Polygon:
 
 def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
          rotate: bool = True) -> list[Sheet]:
-    """First-fit-decreasing shelf packing with free rotation of parts.
+    """Shelf packing plus a relocation pass that fills gaps and hollow parts.
 
-    Every part is tried in several rotation angles and the orientation with
-    the smallest bounding box is preferred. Parts are sorted by size and each
-    part goes into the first shelf it fits on any sheet, so leftover space on
-    earlier sheets is reused before a new shelf or sheet is opened.
-    Filling starts at the top edge of the sheet and continues downwards, so
-    both the DXF (y-up) and the SVG (y-down) view show the stack growing from
-    the top edge of the sheet.
+    Phase 1 packs parts into shelves (largest first, several rotation
+    angles, first shelf with room on any sheet). Phase 2 then moves parts
+    from later sheets into free space on earlier sheets using exact
+    bottom-left-fill with contour-level clearance: anchors are derived from
+    the bounding-box corners of already placed parts including their
+    interior rings, so smaller parts fill notches and can be nested inside
+    the hollow interior of ring-shaped parts. Empty sheets are dropped; if
+    a part fits nowhere, the program aborts with a clear message.
     """
     usable_w = sheet_w - 2 * margin
     usable_h = sheet_h - 2 * margin
@@ -197,23 +200,122 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             poly = rotate_poly(part.polygon, deg)
             w, h = bbox(poly)
             cands.append((poly, w, h))
+        cands.sort(key=lambda c: (round(c[1] * c[2], 6), c[2]))
         fits_usable = [c for c in cands if c[1] <= usable_w and c[2] <= usable_h]
         if not fits_usable:
             w, h = bbox(part.polygon)
             entries.append((part, cands, None, w, h))
             continue
-        # preferred orientation: smallest bounding box area, then lowest
-        best = min(fits_usable, key=lambda c: (round(c[1] * c[2], 6), c[2]))
+        best = fits_usable[0]
         entries.append((part, cands, best, best[1], best[2]))
     entries.sort(key=lambda e: (-(e[3] * e[4]), -max(e[3], e[4])))
 
     sheets: list[Sheet] = []
-    shelves: list[dict] = []  # {sheet, y, h, cursor_x} in creation order
+    shelves: list[dict] = []  # {idx, sheet, y, h, cursor_x} in creation order
+    placed_by_sheet: dict[int, list] = {}   # sheet index -> [(poly, x0, y0, x1, y1)]
+    anchors_by_sheet: dict[int, list] = {}  # sheet index -> sorted [(ax, ay, mode, hw, hh)]
+    free_area: dict[int, float] = {}        # sheet index -> rough free area
+    blf_fail_cache: dict[int, set] = {}     # sheet index -> failed tries
+    sheet_version: dict[int, int] = {}      # bumped on every placement change
+    trees: dict[int, tuple] = {}            # sheet index -> (version, STRtree, polys)
+    fail_ver: dict = {}                     # (part key, sheet) -> version at last
+                                            # full no-fit scan
 
-    def new_sheet() -> Sheet:
+    def new_sheet() -> int:
         sheet = Sheet(index=len(sheets) + 1)
         sheets.append(sheet)
-        return sheet
+        idx = len(sheets) - 1
+        placed_by_sheet[idx] = []
+        anchors_by_sheet[idx] = [(margin, sheet_h - margin, 0, 0, 0)]
+        free_area[idx] = usable_w * usable_h
+        blf_fail_cache[idx] = set()
+        sheet_version[idx] = 0
+        return idx
+
+    def sheet_tree(idx: int):
+        ent = trees.get(idx)
+        if ent is None or ent[0] != sheet_version[idx]:
+            polys = [p for p, *_ in placed_by_sheet[idx]]
+            ent = (sheet_version[idx], STRtree(polys) if polys else None, polys)
+            trees[idx] = ent
+        return ent
+
+    def add_anchors(idx: int, tp: Polygon):
+        minx, miny, maxx, maxy = tp.bounds
+        pts = [(minx, miny, 0, 0, 0), (minx, maxy, 0, 0, 0),
+               (maxx, miny, 0, 0, 0), (maxx, maxy, 0, 0, 0)]
+        for ring in tp.interiors:
+            hole = Polygon(ring)
+            hw, hh = bbox(hole)
+            c = hole.centroid
+            pts.append((c.x, c.y, 1, hw, hh))
+            rp = hole.representative_point()
+            pts.append((rp.x, rp.y, 1, hw, hh))
+        merged = set(anchors_by_sheet[idx]) | set(pts)
+        anchors_by_sheet[idx] = sorted(merged, key=lambda p: (-p[1], p[0]))
+
+    def register(idx: int, poly: Polygon, dx: float, dy: float):
+        tp = translate(poly, dx, dy)
+        placed_by_sheet[idx].append((tp, *tp.bounds))
+        pw, ph = bbox(poly)
+        free_area[idx] -= pw * ph
+        add_anchors(idx, tp)
+
+    def blf_try(idx: int, cands: list, hollow_only: bool = False,
+                pk: tuple = None):
+        """Exact bottom-left-fill try on sheet idx; returns (poly, dx, dy).
+
+        Anchors of mode 0 align the part's top-left corner, mode 1 centres
+        the part on the anchor (used for hollow interiors)."""
+        if sheet_version[idx] == fail_ver.get((pk, idx)):
+            return None
+        allow_positions = not (
+            not hollow_only and free_area[idx] < min(c[1] * c[2] for c in cands))
+        failed = blf_fail_cache.setdefault(idx, set())
+        tested_any = False
+        for ax, ay, mode, hw, hh in anchors_by_sheet[idx]:
+            if (hollow_only or not allow_positions) and mode != 1:
+                continue
+            tested_any = True
+            for ci, (poly, w, h) in enumerate(cands):
+                ck = (pk, ax, ay, mode, hw, hh, ci, hollow_only)
+                if ck in failed:
+                    continue
+                if mode == 1 and (w > hw - 2 * margin or h > hh - 2 * margin):
+                    continue
+                minx, miny, _, maxy = poly.bounds
+                if mode == 1:
+                    dx = ax - (minx + w / 2.0)
+                    dy = ay - (miny + h / 2.0)
+                else:
+                    dx, dy = ax - minx, ay - maxy
+                x0, y0, x1, y1 = dx + minx, dy + miny, dx + minx + w, dy + miny + h
+                if (x0 < margin - 1e-9 or y0 < margin - 1e-9
+                        or x1 > sheet_w - margin + 1e-9
+                        or y1 > sheet_h - margin + 1e-9):
+                    continue
+                tp = translate(poly, dx, dy)
+                _, tree, tpolys = sheet_tree(idx)
+                if tree is not None:
+                    clear = True
+                    for gi in tree.query(box(x0 - margin, y0 - margin,
+                                             x1 + margin, y1 + margin)):
+                        gp = tpolys[gi]
+                        gx0, gy0, gx1, gy1 = gp.bounds
+                        ddx = max(gx0 - x1, x0 - gx1, 0.0)
+                        ddy = max(gy0 - y1, y0 - gy1, 0.0)
+                        if math.hypot(ddx, ddy) >= margin - 1e-9:
+                            continue
+                        if gp.distance(tp) < margin - 1e-9:
+                            clear = False
+                            break
+                    if not clear:
+                        failed.add(ck)
+                        continue
+                return poly, dx, dy
+        if not tested_any:
+            fail_ver[(pk, idx)] = sheet_version[idx]
+        return None
 
     def new_shelf_top(sheet: Sheet) -> float:
         sheet_shelves = [s for s in shelves if s["sheet"] is sheet]
@@ -225,12 +327,17 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     def place(part, cand, shelf):
         poly, w, h = cand
         minx, _, _, maxy = poly.bounds
+        dx = shelf["cursor_x"] - minx
+        dy = shelf["y"] - maxy
         # poly may be a rotated variant - store it so exports use the same
         # orientation the placement was computed for.
         shelf["sheet"].parts.append(Placed(Part(part.layer, part.z, poly),
-                                           shelf["cursor_x"] - minx,
-                                           shelf["y"] - maxy))
+                                           dx, dy))
+        register(shelf["idx"], poly, dx, dy)
         shelf["cursor_x"] += w + margin
+
+    def bump(idx: int):
+        sheet_version[idx] += 1
 
     too_big: list[tuple[int, float, float]] = []
     for part, cands, best, w, h in entries:
@@ -255,12 +362,15 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         # vertical room left, otherwise on a fresh sheet
         for sheet in list(sheets) + [None]:
             if sheet is None:
-                sheet = new_sheet()
+                idx = new_sheet()
+                sheet = sheets[idx]
+            else:
+                idx = sheets.index(sheet)
             top = new_shelf_top(sheet)
             fits = [c for c in cands if top - c[2] >= margin - 1e-9]
             if fits:
                 cand = min(fits, key=lambda c: (round(c[1] * c[2], 6), c[2]))
-                shelf = {"sheet": sheet, "y": top, "h": cand[2],
+                shelf = {"idx": idx, "sheet": sheet, "y": top, "h": cand[2],
                          "cursor_x": margin}
                 shelves.append(shelf)
                 place(part, cand, shelf)
@@ -268,25 +378,82 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 break
         if not placed:
             too_big.append((part.layer, w, h))
-    if too_big:
-        layers = sorted({layer for layer, _, _ in too_big})
-        shown = ", ".join(str(layer) for layer in layers[:5])
-        if len(layers) > 5:
-            shown += f", … ({len(layers)} layers total)"
-        w_max = max(w for _, w, _ in too_big)
-        h_max = max(h for _, _, h in too_big)
-        raise SystemExit(
-            _("{n} part(s) do not fit on the sheet ({uw:.1f} x {uh:.1f} mm "
-              "usable), e.g. layers {layers}. The largest part needs "
-              "{w:.1f} x {h:.1f} mm, so the sheet must be at least "
-              "{sw:.1f} x {sh:.1f} mm (incl. {m:g} mm margins). Increase "
-              "--sheet-width/--sheet-height or scale the model down.").format(
-                  n=len(too_big), uw=usable_w, uh=usable_h, layers=shown,
-                  w=w_max, h=h_max, sw=w_max + 2 * margin, sh=h_max + 2 * margin,
-                  m=margin)
-        )
-    return sheets
 
+    # Phase 2: move parts into free space on other sheets, then drop sheets
+    # that became empty. Sweep 1 consolidates earlier-ward (any free spot),
+    # sweep 2 fills hollow interiors of later sheets. A part never returns
+    # to a sheet it already visited, which keeps the passes finite.
+    visited: dict = {}
+    for idx, s in enumerate(sheets):
+        for p in s.parts:
+            visited.setdefault((p.part.layer, p.part.z), set()).add(idx)
+
+    cands_cache: dict = {}
+
+    def build_cands(part):
+        key = (part.layer, part.z)
+        if key not in cands_cache:
+            cands = []
+            for deg in (ROTATION_STEPS if rotate else (0,)):
+                poly = rotate_poly(part.polygon, deg)
+                w, h = bbox(poly)
+                cands.append((poly, w, h))
+            cands.sort(key=lambda c: (round(c[1] * c[2], 6), c[2]))
+            cands_cache[key] = cands
+        return cands_cache[key]
+
+    def try_move(src, placed_item, cands, dsts, hollow_only):
+        src_sheet = sheets[src]
+        key = (placed_item.part.layer, placed_item.part.z)
+        seen = visited.setdefault(key, set())
+        for dst in dsts:
+            if dst == src or dst in seen or not sheets[dst].parts:
+                continue
+            res = blf_try(dst, cands, hollow_only,
+                          (placed_item.part.layer, placed_item.part.z))
+            if res:
+                poly, dx, dy = res
+                src_sheet.parts.remove(placed_item)
+                bump(src)
+                blf_fail_cache[src] = set()
+                placed_by_sheet[src] = [
+                    (translate(p.part.polygon, p.x, p.y),
+                     *translate(p.part.polygon, p.x, p.y).bounds)
+                    for p in src_sheet.parts]
+                sheets[dst].parts.append(
+                    Placed(Part(placed_item.part.layer, placed_item.part.z, poly),
+                           dx, dy))
+                register(dst, poly, dx, dy)
+                bump(dst)
+                seen.add(dst)
+                return True
+        return False
+
+    for _ in range(8):
+        moved = False
+        # consolidation: move parts of later sheets into free shelf space
+        for src in range(len(sheets) // 2, len(sheets)):
+            for placed_item in sorted(
+                    list(sheets[src].parts),
+                    key=lambda p: bbox(p.part.polygon)[0] * bbox(p.part.polygon)[1]):
+                if try_move(src, placed_item, build_cands(placed_item.part),
+                            range(src), False):
+                    moved = True
+        # hollow interiors: both directions, cheap (few anchors per sheet)
+        for src in range(len(sheets) - 1, -1, -1):
+            for placed_item in sorted(
+                    list(sheets[src].parts),
+                    key=lambda p: bbox(p.part.polygon)[0] * bbox(p.part.polygon)[1]):
+                dsts = (list(range(src)) + list(range(src + 1, len(sheets))))
+                if try_move(src, placed_item, build_cands(placed_item.part),
+                            dsts, True):
+                    moved = True
+        if not moved:
+            break
+    sheets = [s for s in sheets if s.parts]
+    for i, s in enumerate(sheets):
+        s.index = i + 1
+    return sheets
 
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
