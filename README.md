@@ -208,3 +208,8 @@ python3 tests/check_readme_sync.py       # checks that README.md and README-de.m
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
+
+`tests/teardrop/` (solid teardrop prototype) and `tests/teardrop-hollow/`
+(hollow droplet lying on its side) hold real-world stress-test models for
+packing quality, nesting speed and registration-hole placement; see the
+README in each directory.
