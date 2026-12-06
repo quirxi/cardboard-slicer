@@ -81,11 +81,11 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
    the result is closed polygons with holes (e.g. through-openings).
 3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
    keeping the outer dimensions correct after cutting.
-4. **Nesting** – first-fit-decreasing shelf packing across the sheets: parts are
-   sorted by size, tried in several rotation angles (the smallest bounding box
-   wins) and placed into the first shelf with room on any sheet, so leftover
-   space on earlier sheets is reused. Filling starts at the top edge of the
-   sheet; if a part does not fit, the program aborts with a clear message.
+4. **Nesting** – shelf packing (largest parts first, several rotation angles)
+   plus a relocation pass: parts from crowded sheets are moved into free space
+   on other sheets using exact contour-level placement, including the hollow
+   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
+   if a part does not fit, the program aborts with a clear message.
 5. **Registration holes** – optional 1–2 holes in model coordinates at the position
    with the best coverage across all layers; they therefore sit at the same model
    position in every covered part. Parts may still be rotated on the sheet for a
