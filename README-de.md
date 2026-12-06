@@ -47,7 +47,7 @@ Es entstehen Dateien wie `out/sheet_01.dxf`, `out/sheet_01.svg`, `out/sheet_02.d
 | `--scale` | Modell uniform skalieren (Faktor) | – |
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
-| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit größter Abdeckung über alle Schichten | `0` |
+| `--holes 0\|1\|2` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Position mit der größten Anzahl tragender Schichten | `0` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-distance` | Mindestabstand der Löcher (Zentrum zu Zentrum) in mm | 3× `--hole-diameter` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20` | automatisch |
@@ -89,10 +89,13 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
    Gefüllt wird von der Bogen-Oberkante nach unten. Passt ein Teil nicht, bricht das
    Programm mit klarer Meldung ab.
 5. **Passlöcher** – optional 1–2 Bohrungen in Modellkoordinaten an der Position mit der
-   größten Abdeckung über alle Schichten; sie liegen damit in jedem bedeckten Teil an
-   derselben Modellposition. Für ein dichteres Packing dürfen Teile auf dem Bogen
+   größten Abdeckung über alle Schichten (ein Lochpaar kommt an die Position, die von
+   den meisten Schichten getragen wird, beide Lochachsen frei); sie liegen damit in
+   jedem bedeckten Teil an derselben Modellposition. Gebohrt wird eine Schicht nur,
+   wenn **alle** Löcher vollständig hineinpassen – jede gebohrte Schicht trägt
+   dasselbe Lochmuster. Für ein dichteres Packing dürfen Teile auf dem Bogen
    gedreht werden – beim Zusammenbau richten sie sich über die Dowels aus. Schichten,
-   in die das Loch nicht passt (z. B. die Kegelspitze), werden gemeldet und müssen
+   in die die Löcher nicht passen (z. B. die Kegelspitze), werden gemeldet und müssen
    ausgerichtet geklebt werden.
 6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
    **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
