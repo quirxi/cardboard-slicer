@@ -39,14 +39,14 @@ listing every layer would make the name too long for the file system, the
 name falls back to first and last layer (e.g. `L13-L75.svg`).
 
 With `--reconstruct` no input mesh is needed – the tool rebuilds a model
-from previously exported SVG sheets (see [Verify by
+from previously exported SVG or DXF sheets (see [Verify by
 reconstructing](#verify-by-reconstructing)).
 
 ### Important parameters
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `--thickness` | Cardboard thickness = layer spacing in mm | `2.0` |
+| `--thickness` | Cardboard thickness = layer spacing in mm; in `--reconstruct` mode it is derived from the label z heights and only needs to be passed when the labels carry no z | `2.0` |
 | `--format` | `dxf`, `svg` or both | `dxf svg` |
 | `--output-dir` | Output directory | `./out` |
 | `--sheet-width` / `--sheet-height` | Sheet size in mm | `600 x 400` |
@@ -57,10 +57,10 @@ reconstructing](#verify-by-reconstructing)).
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
-| `--reconstruct DIR` | Rebuild a 3D model from the exported SVG sheets in DIR (verification tool, see below); no input mesh is given | – |
+| `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | `reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
-| `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
+| `--hole-diameter` | Diameter of the registration holes in mm (also used to detect the dowel holes when reconstructing) | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
 | `--label-color` | Color of the labels (`#RRGGBB` or a name) | `blue` |
@@ -143,9 +143,10 @@ python3 slicer.py model.stl --thickness 5 --single-parts
 ### Verify by reconstructing
 
 The cut sheets contain every layer contour plus its label – enough information
-to rebuild the model. `--reconstruct DIR` reads all `*.svg` files in a directory,
-parses each part's cut contour and its label (`L13 z=25.0mm`), extrudes it by
-`--thickness` and stacks the result at its labelled z height:
+to rebuild the model. `--reconstruct DIR` reads all `*.svg` files in a directory
+(DXF files are used when the directory holds no SVGs), parses each part's cut
+contour and its label (`L13 z=25.0mm`), extrudes it by `--thickness` and stacks
+the result at its labelled z height:
 
 ```bash
 python3 slicer.py --reconstruct out --thickness 2 --model check.stl
@@ -154,15 +155,19 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 - **Run the export with labels on** (default): parts without a readable label
   are skipped and reported. Layers without labels (e.g. a very narrow tip)
   are missing in the reconstruction.
-- **Use the same `--thickness` as in the export run** – it sets the extrusion
-  height and the layer spacing. If a label contains no z height, the fallback
-  position `(layer − 0.5) × thickness` is used.
-- **Parts are centred on their area centroid.** The sheet nesting may rotate
-  and move parts in ways that cannot be undone from the sheets, so the
-  reconstruction verifies layer shapes, hole positions, layer count and volume
-  – not the original global orientation. Rotationally symmetric models come
-  out exact; others may look "twisted" while every cross-section is still
-  correct.
+- **`--thickness` is derived from the labels.** The z heights in the labels
+  differ by one cardboard thickness, so the reconstruction takes the median of
+  these differences – you only need `--thickness` when the labels carry no z
+  height (e.g. the short fallback label).
+- **Orientation is restored from the dowel holes.** Layers with two or more
+  holes are placed exactly: a hole pair matching the previous layer fixes
+  rotation and position, so the reconstruction reproduces the model up to one
+  global rotation. Without registration holes the layer rotation can only be
+  approximated from the contour overlap of neighbouring layers – the tool
+  warns and the result may look twisted, while every cross-section stays
+  correct. Export with `--holes` for an exactly aligned reconstruction.
+- The result is rotated as a whole to its minimal bounding box, so the
+  footprint can be compared directly with the original model.
 - The contours are kerf-compensated as exported: run the export with
   `--kerf 0` for a 1:1 comparison against the original mesh.
 

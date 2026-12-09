@@ -41,14 +41,14 @@ Dateinamen zu lang für das Dateisystem machen würde, fällt der Name auf
 erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 
 Mit `--reconstruct` wird kein Eingabe-Mesh benötigt – das Werkzeug baut aus
-einem Verzeichnis mit exportierten SVG-Bögen wieder ein Modell auf (siehe
-[Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)).
+einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
+(siehe [Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)).
 
 ### Wichtige Parameter
 
 | Parameter | Bedeutung | Standard |
 |---|---|---|
-| `--thickness` | Kartondicke = Schichtabstand in mm | `2.0` |
+| `--thickness` | Kartondicke = Schichtabstand in mm; im `--reconstruct`-Modus wird sie aus den Label-Z-Höhen abgeleitet und muss nur angegeben werden, wenn die Labels keine Z-Höhe tragen | `2.0` |
 | `--format` | `dxf`, `svg` oder beides | `dxf svg` |
 | `--output-dir` | Ausgabeverzeichnis | `./out` |
 | `--sheet-width` / `--sheet-height` | Bogenmaße in mm | `600 x 400` |
@@ -59,10 +59,10 @@ einem Verzeichnis mit exportierten SVG-Bögen wieder ein Modell auf (siehe
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
-| `--reconstruct DIR` | Aus den exportierten SVG-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben | – |
+| `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | `reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
-| `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
+| `--hole-diameter` | Durchmesser der Passlöcher in mm (dient auch zum Erkennen der Dowel-Löcher bei der Rekonstruktion) | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
 | `--label-color` | Farbe der Beschriftung (`#RRGGBB` oder Name) | `blue` |
@@ -148,9 +148,10 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
 
 Die geschnittenen Bögen enthalten jede Schichtkontur samt Beschriftung – genug
 Information, um das Modell wieder aufzubauen. `--reconstruct DIR` liest alle
-`*.svg`-Dateien eines Verzeichnisses, parst die Schnittkontur und das Label
-(`L13 z=25.0mm`) jedes Teils, extrudiert es mit `--thickness` und stapelt das
-Ergebnis auf der beschrifteten Z-Höhe:
+`*.svg`-Dateien eines Verzeichnisses (DXF-Dateien werden verwendet, wenn keine
+SVGs vorliegen), parst die Schnittkontur und das Label (`L13 z=25.0mm`) jedes
+Teils, extrudiert es mit `--thickness` und stapelt das Ergebnis auf der
+beschrifteten Z-Höhe:
 
 ```bash
 python3 slicer.py --reconstruct out --thickness 2 --model check.stl
@@ -159,15 +160,20 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 - **Export mit eingeschalteten Beschriftungen fahren** (Standard): Teile ohne
   lesbare Beschriftung werden übersprungen und gemeldet. Schichten ohne
   Beschriftung (z. B. eine sehr schmale Spitze) fehlen in der Rekonstruktion.
-- **Dasselbe `--thickness` wie beim Exportlauf verwenden** – es setzt die
-  Extrusionshöhe und den Schichtabstand. Enthält ein Label keine Z-Höhe, wird
-  die Ausweichposition `(Schicht − 0,5) × thickness` verwendet.
-- **Teile werden auf ihrem Flächenschwerpunkt zentriert.** Das Nesting darf
-  Teile in nicht rückrechenbarer Weise drehen und verschieben; die
-  Rekonstruktion prüft daher Schichtformen, Lochpositionen, Schichtzahl und
-  Volumen – nicht die ursprüngliche globale Ausrichtung.
-  Rotationssymmetrische Modelle kommen exakt heraus; andere können "verdrillt"
-  aussehen, obwohl jede Querschnittsform korrekt ist.
+- **`--thickness` wird aus den Labels abgeleitet.** Die Z-Höhen in den Labels
+  unterscheiden sich um eine Kartondicke; die Rekonstruktion nimmt den Median
+  dieser Differenzen – `--thickness` ist nur nötig, wenn die Labels keine
+  Z-Höhe tragen (z. B. das kurze Ausweich-Label).
+- **Die Ausrichtung wird aus den Passlöchern wiederhergestellt.** Schichten
+  mit zwei oder mehr Löchern werden exakt platziert: Ein zur Nachbarschicht
+  passendes Lochpaar legt Drehung und Position fest, sodass die Rekonstruktion
+  das Modell bis auf eine globale Drehung wiedergibt. Ohne Passlöcher lässt
+  sich die Schichtdrehung nur näherungsweise aus der Kontur-Überlappung
+  benachbarter Schichten bestimmen – das Werkzeug warnt, und das Ergebnis kann
+  "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Für eine
+  exakt ausgerichtete Rekonstruktion mit `--holes` exportieren.
+- Das Ergebnis wird als Ganzes auf seine minimale Bounding-Box gedreht, damit
+  sich der Grundriss direkt mit dem Original vergleichen lässt.
 - Die Konturen sind kerf-kompensiert wie exportiert: für einen 1:1-Vergleich
   mit dem ursprünglichen Mesh den Export mit `--kerf 0` fahren.
 

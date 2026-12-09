@@ -56,9 +56,6 @@ msgstr "3D-Modell in Lasercut-Schichten für Karton-Stapelbau zerlegen."
 msgid "Input file: STL, OBJ or PLY"
 msgstr "Eingabedatei: STL, OBJ oder PLY"
 
-msgid "Cardboard thickness / layer spacing in mm (default: 2)"
-msgstr "Kartondicke / Schichtabstand in mm (Standard: 2)"
-
 msgid "Output formats (default: dxf svg)"
 msgstr "Ausgabeformate (Standard: dxf svg)"
 
@@ -94,9 +91,6 @@ msgstr ""
 "Passlöcher zum Ausrichten des Stapels beim Zusammenbau in die Schichten "
 "schneiden; Anzahl und Positionen werden automatisch gewählt, --hole-position"
 " überschreibt (Standard: aus)"
-
-msgid "Diameter of the registration holes in mm (default: 4)"
-msgstr "Durchmesser der Passlöcher in mm (Standard: 4)"
 
 msgid ""
 "Color of the cut contours (#RRGGBB or a name like red/blue, default: red)"
@@ -320,9 +314,6 @@ msgstr "Bitte eine Eingabedatei (STL/OBJ/PLY) oder --reconstruct DIR angeben."
 msgid "Could not parse {f} – no viewBox found."
 msgstr "Konnte {f} nicht lesen – kein viewBox gefunden."
 
-msgid "No SVG files found in {d}."
-msgstr "Keine SVG-Dateien in {d} gefunden."
-
 msgid ""
 "No labelled parts found in {d} – run the slicer with labels enabled "
 "(default) so every part can be assigned to its layer."
@@ -346,9 +337,6 @@ msgstr "Keine Schicht konnte extrudiert werden."
 msgid "Unsupported model format '{e}' – use stl, obj or ply."
 msgstr "Nicht unterstütztes Modellformat '{e}' – verwende stl, obj oder ply."
 
-msgid "Reconstructed {n} layers from {f} SVG file(s)."
-msgstr "{n} Schichten aus {f} SVG-Datei(en) rekonstruiert."
-
 msgid "Missing layers: {l}."
 msgstr "Fehlende Schichten: {l}."
 
@@ -370,3 +358,55 @@ msgid ""
 msgstr ""
 "Hinweis: Die Konturen sind kerf-kompensiert – erzeuge mit --kerf 0 für einen"
 " 1:1-Vergleich mit dem ursprünglichen Mesh."
+
+msgid "Note: {n} DXF file(s) ignored – the SVG files are used."
+msgstr ""
+"Hinweis: {n} DXF-Datei(en) ignoriert – es werden die SVG-Dateien verwendet."
+
+msgid "No SVG or DXF files found in {d}."
+msgstr "Keine SVG- oder DXF-Dateien in {d} gefunden."
+
+msgid "Could not read {f}: {e}"
+msgstr "{f} konnte nicht gelesen werden: {e}"
+
+msgid "Derived cardboard thickness {t:.2f} mm from the label heights."
+msgstr "Kartondicke {t:.2f} mm aus den Label-Höhen abgeleitet."
+
+msgid ""
+"Cannot derive the cardboard thickness from the labels – pass --thickness "
+"explicitly."
+msgstr ""
+"Die Kartondicke lässt sich aus den Labels nicht ableiten – gib --thickness "
+"explizit an."
+
+msgid ""
+"No registration holes found – layer rotation is approximated from "
+"neighbouring layers. Export with --holes for an exactly aligned "
+"reconstruction."
+msgstr ""
+"Keine Passlöcher gefunden – die Drehung der Schichten wird aus den "
+"Nachbarschichten genähert. Exportiere mit --holes für eine exakt "
+"ausgerichtete Rekonstruktion."
+
+msgid ""
+"Note: {n} layer(s) without a matching hole pair were aligned approximately."
+msgstr ""
+"Hinweis: {n} Schicht(en) ohne passendes Lochpaar wurden genähert "
+"ausgerichtet."
+
+msgid "Reconstructed {n} layers from {f} file(s)."
+msgstr "{n} Schichten aus {f} Datei(en) rekonstruiert."
+
+msgid ""
+"Cardboard thickness / layer spacing in mm (default: 2; in --reconstruct mode"
+" it is derived from the label heights)"
+msgstr ""
+"Kartondicke / Schichtabstand in mm (Standard: 2; im --reconstruct-Modus wird"
+" sie aus den Label-Höhen abgeleitet)"
+
+msgid ""
+"Diameter of the registration holes in mm (default: 4; also used to detect "
+"the dowel holes in --reconstruct mode)"
+msgstr ""
+"Durchmesser der Passlöcher in mm (Standard: 4; wird auch zum Erkennen der "
+"Dübellöcher im --reconstruct-Modus verwendet)"
