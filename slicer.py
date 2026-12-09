@@ -140,9 +140,11 @@ def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
         if section is None:
             continue
         try:
-            planar = section.to_2D()[0]
+            _res = section.to_2D()
+            planar, to_3d = _res[0], _res[1]
         except AttributeError:
-            planar = section.to_planar()[0]
+            _res = section.to_planar()
+            planar, to_3d = _res[0], _res[1]
         try:
             closed = planar.polygons_full
         except ModuleNotFoundError as exc:
@@ -153,7 +155,18 @@ def slice_layers(mesh: trimesh.Trimesh, thickness: float) -> list[Part]:
             raise SystemExit(
                 _("trimesh needs the missing module '{mod}' for polygon handling – "
                   "install it with: pip install {mod}").format(mod=mod))
+        # Map the polygons back into the model's xy frame: to_2D() returns
+        # every section in its own local frame whose origin jumps between
+        # layers (e.g. when the section topology changes). Without this
+        # step the relative layer positions are corrupted, which breaks
+        # dowel hole alignment across layers and the --reconstruct stack.
+        a, b = float(to_3d[0, 0]), float(to_3d[0, 1])
+        c, d = float(to_3d[1, 0]), float(to_3d[1, 1])
+        tx, ty = float(to_3d[0, 3]), float(to_3d[1, 3])
         for polygon in closed:
+            if (a, b, c, d) != (1.0, 0.0, 0.0, 1.0):
+                polygon = affine_transform(polygon, (a, b, c, d, 0.0, 0.0))
+            polygon = translate(polygon, xoff=tx, yoff=ty)
             parts.append(Part(layer=i + 1, z=z_mid - z_min,
                               polygon=orient(polygon, 1.0)))
         if not planar.polygons_full:
@@ -640,7 +653,8 @@ def _import_ezdxf():
 
 def export_single_part_dxf(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
-                           label_color: str = "#0000FF"):
+                           label_color: str = "#0000FF",
+                           kerf: float = 0.0):
     """Export one part as its own DXF, translated to the origin (y-up)."""
     ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
@@ -648,6 +662,7 @@ def export_single_part_dxf(part: Part, path: Path, label: bool,
     msp = doc.modelspace()
     doc.layers.add("CUT", color=hex_to_aci(cut_color))
     doc.layers.add("LABEL", color=hex_to_aci(label_color))
+    doc.header.custom_vars.append("KERF", f"{kerf:g}")
     poly = part.polygon
     minx, miny, _, _ = poly.bounds
     _add_polygon_dxf(msp, poly, -minx, -miny)
@@ -663,7 +678,8 @@ def export_single_part_dxf(part: Part, path: Path, label: bool,
 
 def export_single_part_svg(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
-                           label_color: str = "#0000FF"):
+                           label_color: str = "#0000FF",
+                           kerf: float = 0.0):
     """Export one part as its own SVG with a tight viewBox, transparent
     background and the usual y-flip (model/DXF y-up, SVG y-down)."""
     pad = 2.0
@@ -677,6 +693,7 @@ def export_single_part_svg(part: Part, path: Path, label: bool,
         f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
         f'width="{w:.3f}mm" height="{h:.3f}mm" viewBox="0 0 {w:.3f} {h:.3f}">',
         f'<title>Cardboard part layer {part.layer:02d}</title>',
+        f'<!-- cardboard-slicer kerf={kerf:g} -->',
         f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (cut)" '
         f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
         _polygon_svg(part.polygon, dx, dy, h),
@@ -959,14 +976,16 @@ def _restore_orientation(
         pool = candidates
         anchored = [k for k, (_c, a, _t) in enumerate(pool) if a is not None]
         if anchored:
-            sines = [(_anchor_sine(pool[k][0], pool[k][1]), k)
-                     for k in anchored]
-            best_s = max(s for s, _k in sines)
-            if best_s > 0.05:
-                up = [k for s, k in sines if s >= best_s - 0.02]
-                if len(up) == 1:
-                    return pool[up[0]][0]
-                pool = [pool[k] for k in sorted(up)]
+            # _anchor_sine is None when the anchor sits on the centroid
+            sines = [s for s in ((_anchor_sine(pool[k][0], pool[k][1]), k)
+                                 for k in anchored) if s[0] is not None]
+            if sines:
+                best_s = max(s for s, _k in sines)
+                if best_s > 0.05:
+                    up = [k for s, k in sines if s >= best_s - 0.02]
+                    if len(up) == 1:
+                        return pool[up[0]][0]
+                    pool = [pool[k] for k in sorted(up)]
         if refs:
             scores = [sum(_iou(cand, r) for r in refs)
                       for cand, _a, _t in pool]
@@ -1134,6 +1153,27 @@ def _principal_axis_angle(polys: list[Polygon]) -> float:
     return 0.5 * math.degrees(math.atan2(2.0 * sxy, sxx - syy))
 
 
+_KERF_SVG_RE = re.compile(r'cardboard-slicer kerf=([-\d.eE+]+)')
+
+
+def _sheet_kerf(paths: list[Path]) -> float:
+    """Read the kerf value the sheets were exported with (0 for sheets
+    without a marker, e.g. from older versions)."""
+    for p in paths[:1]:
+        try:
+            if p.suffix == ".svg":
+                m = _KERF_SVG_RE.search(p.read_text(encoding="utf-8"))
+                if m:
+                    return float(m.group(1))
+            else:
+                ezdxf = _import_ezdxf()
+                doc = ezdxf.readfile(p)
+                return float(doc.header.custom_vars.get("KERF", 0.0))
+        except Exception:
+            pass
+    return 0.0
+
+
 def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
                             model_out: Path, hole_diameter: float):
     """Read every *.svg (or *.dxf) sheet in `svg_dir` (sheet or single-part
@@ -1157,6 +1197,7 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
             _("No SVG or DXF files found in {d}.").format(d=svg_dir))
     entries: list[tuple[int, float | None, Polygon, Point | None, bool]] = []
     unlabelled = 0
+    kerf = _sheet_kerf(paths)
     for p in paths:
         for poly, label, anchor in parse(p):
             m = _LABEL_RE.match(label) if label else None
@@ -1277,11 +1318,12 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
         d=mesh.bounds[1][1] - mesh.bounds[0][1],
         h=mesh.bounds[1][2] - mesh.bounds[0][2],
         f=model_out))
-    print(
-        _("Note: the contours are kerf-compensated \u2013 generate with "
-          "--kerf 0 for a 1:1 comparison with the original mesh."),
-        file=sys.stderr,
-    )
+    if kerf > 0:
+        print(
+            _("Note: the contours are kerf-compensated \u2013 generate with "
+              "--kerf 0 for a 1:1 comparison with the original mesh."),
+            file=sys.stderr,
+        )
 
 
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
@@ -1781,7 +1823,8 @@ def _label_xy(placed: Placed) -> tuple[str, float, float, float] | None:
 
 
 def export_dxf(sheet: Sheet, path: Path, label: bool,
-               cut_color: str = "#FF0000", label_color: str = "#0000FF"):
+               cut_color: str = "#FF0000", label_color: str = "#0000FF",
+               kerf: float = 0.0):
     """Export one sheet as DXF (y-up, millimetre units)."""
     ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
@@ -1789,6 +1832,7 @@ def export_dxf(sheet: Sheet, path: Path, label: bool,
     msp = doc.modelspace()
     doc.layers.add("CUT", color=hex_to_aci(cut_color))
     doc.layers.add("LABEL", color=hex_to_aci(label_color))
+    doc.header.custom_vars.append("KERF", f"{kerf:g}")
     for placed in sheet.parts:
         poly = placed.part.polygon
         _add_polygon_dxf(msp, poly, placed.x, placed.y)
@@ -1820,16 +1864,18 @@ def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
 
 def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                label: bool,
-               cut_color: str = "#FF0000", label_color: str = "#0000FF"):
+               cut_color: str = "#FF0000", label_color: str = "#0000FF",
+               kerf: float = 0.0):
     """SVG export with a y-flip: model and DXF y point up, SVG y points down –
     mirror on export so both views show the same orientation."""
     return _export_svg_inner(sheet, path, sheet_w, sheet_h, label,
-                             cut_color, label_color)
+                             cut_color, label_color, kerf)
 
 
 def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                       label: bool,
-                      cut_color: str = "#FF0000", label_color: str = "#0000FF"):
+                      cut_color: str = "#FF0000", label_color: str = "#0000FF",
+                      kerf: float = 0.0):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -1837,6 +1883,7 @@ def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
         f'width="{sheet_w}mm" height="{sheet_h}mm" '
         f'viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<title>Cardboard sheet {sheet.index:02d}</title>',
+        f'<!-- cardboard-slicer kerf={kerf:g} -->',
         f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (cut)" '
         f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
     ]
@@ -1925,7 +1972,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", type=Path, default=None, metavar=_("FILE"),
                         help=_("Output file for --reconstruct; the extension "
                                "picks the format: stl, obj or ply "
-                               "(default: <output-dir>/reconstructed.stl)"))
+                               "(default: next to the sheets, i.e. "
+                               "<DIR>/reconstructed.stl; --output-dir moves it "
+                               "to <output-dir>/reconstructed.stl)"))
     parser.add_argument("--thickness", type=float, default=None, metavar=_("MM"),
                         help=_("Cardboard thickness / layer spacing in mm "
                                "(default: 2; in --reconstruct mode it is "
@@ -2028,9 +2077,13 @@ def main(argv=None):
                 _("Give either an input mesh or --reconstruct, not both."))
         if args.model:
             model_out = args.model
-        else:
+        elif "--output-dir" in argv:
             args.output_dir.mkdir(parents=True, exist_ok=True)
             model_out = args.output_dir / "reconstructed.stl"
+        else:
+            # next to the sheet files - that is where a reconstruction
+            # belongs when the sheets live outside the default out dir
+            model_out = args.reconstruct / "reconstructed.stl"
         reconstruct_from_sheets(args.reconstruct, args.thickness,
                                 model_out, args.hole_diameter)
         return
@@ -2199,10 +2252,12 @@ def main(argv=None):
             stem = args.output_dir / f"{rank:03d}"
             if "dxf" in args.format:
                 export_single_part_dxf(part, stem.with_suffix(".dxf"),
-                                       args.label, cut_color, label_color)
+                                       args.label, cut_color, label_color,
+                                       args.kerf)
             if "svg" in args.format:
                 export_single_part_svg(part, stem.with_suffix(".svg"),
-                                       args.label, cut_color, label_color)
+                                       args.label, cut_color, label_color,
+                                       args.kerf)
         print(_("Wrote files for {n} part(s) to {d}/").format(
             n=len(order), d=args.output_dir))
         return
@@ -2229,11 +2284,11 @@ def main(argv=None):
         stem = tag if tag_counts[tag] == 1 else f"{tag}_{sheet.index:02d}"
         if "dxf" in args.format:
             export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.label,
-                       cut_color, label_color)
+                       cut_color, label_color, args.kerf)
         if "svg" in args.format:
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
                        args.sheet_height, args.label,
-                       cut_color, label_color)
+                       cut_color, label_color, args.kerf)
         print(_("  {stem}: {n} part(s)").format(stem=stem, n=len(sheet.parts)))
     print(_("Done: output in {d}/").format(d=args.output_dir))
 
