@@ -31,7 +31,8 @@ from shapely.geometry.polygon import orient
 from shapely import make_valid
 
 __version__ = "1.4.0"
-from shapely.affinity import rotate, translate
+from shapely.affinity import affine_transform, rotate, translate
+from shapely.ops import polylabel, unary_union
 from shapely.strtree import STRtree
 
 MM = 1.0
@@ -71,6 +72,13 @@ class Part:
     layer: int
     z: float
     polygon: Polygon
+    # Label planned BEFORE nesting, in model coordinates: (text, fs, x, y).
+    # Exports rotate it with the nesting rotation and translate it with the
+    # placement, so it always stays inside its part.
+    label: tuple | None = None
+    # True for the top layer in --top-label underside mode: the part is cut
+    # mirrored so the label lands on the underside (marked with " u").
+    mirrored: bool = False
 
 
 @dataclass
@@ -78,6 +86,7 @@ class Placed:
     part: Part
     x: float
     y: float
+    rot: float = 0.0  # nesting rotation (degrees) applied to part.polygon
 
 
 @dataclass
@@ -218,7 +227,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         for deg in (ROTATION_STEPS if rotate else (0,)):
             poly = rotate_poly(part.polygon, deg)
             w, h = bbox(poly)
-            cands.append((poly, w, h))
+            cands.append((poly, w, h, deg))
         cands.sort(key=lambda c: (round(c[1] * c[2], 6), c[2]))
         fits_usable = [c for c in cands if c[1] <= usable_w and c[2] <= usable_h]
         if not fits_usable:
@@ -303,7 +312,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             if (hollow_only or not allow_positions) and mode != 1:
                 continue
             tested_any = True
-            for ci, (poly, w, h) in enumerate(cands):
+            for ci, (poly, w, h, _deg) in enumerate(cands):
                 ck = (pk, ax, ay, mode, hw, hh, ci, hollow_only)
                 if ck in failed:
                     continue
@@ -338,7 +347,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                     if not clear:
                         failed.add(ck)
                         continue
-                return poly, dx, dy
+                return poly, dx, dy, cands[ci][3]
         if not tested_any:
             fail_ver[(pk, idx)] = sheet_version[idx]
         return None
@@ -351,14 +360,15 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         return last["y"] - last["h"] - margin
 
     def place(part, cand, shelf):
-        poly, w, h = cand
+        poly, w, h, deg = cand
         minx, _, _, maxy = poly.bounds
         dx = shelf["cursor_x"] - minx
         dy = shelf["y"] - maxy
-        # poly may be a rotated variant - store it so exports use the same
-        # orientation the placement was computed for.
-        shelf["sheet"].parts.append(Placed(Part(part.layer, part.z, poly),
-                                           dx, dy))
+        # poly may be a rotated variant - store it (with the rotation angle)
+        # so exports use the same orientation the placement was computed for.
+        shelf["sheet"].parts.append(Placed(
+            Part(part.layer, part.z, poly, part.label, part.mirrored),
+            dx, dy, deg))
         register(shelf["idx"], poly, dx, dy)
         shelf["cursor_x"] += w + margin
 
@@ -432,16 +442,23 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         for p in s.parts:
             visited.setdefault((p.part.layer, p.part.z), set()).add(idx)
 
+    # Phase 2 candidates are always built from the original (unrotated)
+    # model polygon with ABSOLUTE angles, so a candidate's `deg` is the
+    # part's final orientation. This keeps Placed.rot consistent with the
+    # placed polygon (poly == rotate_poly(base, rot)) for the label
+    # transform, and makes the candidate cache keyed by (layer, z) valid.
+    orig_poly = {(p.layer, p.z): p.polygon for p in parts}
     cands_cache: dict = {}
 
     def build_cands(part):
         key = (part.layer, part.z)
         if key not in cands_cache:
+            base = orig_poly[key]
             cands = []
             for deg in (ROTATION_STEPS if rotate else (0,)):
-                poly = rotate_poly(part.polygon, deg)
+                poly = rotate_poly(base, deg)
                 w, h = bbox(poly)
-                cands.append((poly, w, h))
+                cands.append((poly, w, h, deg))
             cands.sort(key=lambda c: (round(c[1] * c[2], 6), c[2]))
             cands_cache[key] = cands
         return cands_cache[key]
@@ -456,7 +473,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             res = blf_try(dst, cands, hollow_only,
                           (placed_item.part.layer, placed_item.part.z))
             if res:
-                poly, dx, dy = res
+                poly, dx, dy, deg = res
                 src_sheet.parts.remove(placed_item)
                 bump(src)
                 blf_fail_cache[src] = set()
@@ -464,9 +481,14 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                     (translate(p.part.polygon, p.x, p.y),
                      *translate(p.part.polygon, p.x, p.y).bounds)
                     for p in src_sheet.parts]
+                # Phase-2 candidates carry ABSOLUTE angles (built from the
+                # original model polygon), so `deg` is the final orientation
+                # and must not be accumulated.
                 sheets[dst].parts.append(
-                    Placed(Part(placed_item.part.layer, placed_item.part.z, poly),
-                           dx, dy))
+                    Placed(Part(placed_item.part.layer, placed_item.part.z,
+                                poly, placed_item.part.label,
+                                placed_item.part.mirrored),
+                           dx, dy, deg))
                 register(dst, poly, dx, dy)
                 bump(dst)
                 seen.add(dst)
@@ -616,7 +638,7 @@ def _import_ezdxf():
     return ezdxf
 
 
-def export_single_part_dxf(part: Part, path: Path, label: bool, thickness: float,
+def export_single_part_dxf(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF"):
     """Export one part as its own DXF, translated to the origin (y-up)."""
@@ -629,19 +651,17 @@ def export_single_part_dxf(part: Part, path: Path, label: bool, thickness: float
     poly = part.polygon
     minx, miny, _, _ = poly.bounds
     _add_polygon_dxf(msp, poly, -minx, -miny)
-    if label:
-        placement = label_placement(poly, part, thickness)
-        if placement is not None:
-            text, fs, lx, ly = placement
-            msp.add_text(
-                text,
-                dxfattribs={"layer": "LABEL", "height": fs},
-            ).set_placement((lx - minx, ly - miny),
-                            align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    if label and part.label is not None:
+        text, fs, lx, ly = part.label
+        msp.add_text(
+            text,
+            dxfattribs={"layer": "LABEL", "height": fs},
+        ).set_placement((lx - minx, ly - miny),
+                        align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)
 
 
-def export_single_part_svg(part: Part, path: Path, label: bool, thickness: float,
+def export_single_part_svg(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF"):
     """Export one part as its own SVG with a tight viewBox, transparent
@@ -668,9 +688,8 @@ def export_single_part_svg(part: Part, path: Path, label: bool, thickness: float
             f'inkscape:label="LABEL (engrave)" fill="{label_color}" '
             f'stroke="none" font-family="sans-serif" font-size="4" '
             f'text-anchor="middle" dominant-baseline="central">')
-        placement = label_placement(part.polygon, part, thickness)
-        if placement is not None:
-            text, fs, lx, ly = placement
+        if part.label is not None:
+            text, fs, lx, ly = part.label
             cx, cy = lx + dx, h - (ly + dy)
             lines.append(
                 f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>')
@@ -722,13 +741,16 @@ def _parse_cut_path(d: str, sheet_h: float) -> Polygon | None:
     return _sanitize(orient(Polygon(rings[0], rings[1:]), 1.0))
 
 
-def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None]]:
-    """Parse one exported SVG (sheet or single part) into (polygon, label)
-    pairs with polygons in model coordinates.
+def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None, Point | None]]:
+    """Parse one exported SVG (sheet or single part) into
+    (polygon, label, label anchor) triples with polygons in model coordinates.
 
     The label text ("L13 z=60.0mm", "L13" or "13") is assigned to the part
     whose area contains the text anchor point; parts without a readable
-    label get None."""
+    label get None. The anchor is the text centre in model coordinates - it
+    marks the readable orientation of the label (always the top of the
+    contour in the model frame) and serves as the exact 180 degree oracle
+    when restoring the layer orientation."""
     text = path.read_text(encoding="utf-8")
     vb = _SVG_VIEWBOX_RE.search(text)
     if not vb:
@@ -738,18 +760,18 @@ def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None]]:
     polys = [p for p in (_parse_cut_path(d, sheet_h)
                          for d in _SVG_PATH_RE.findall(text))
              if p is not None and not p.is_empty]
-    pairs = [(poly, None) for poly in polys]
+    pairs = [(poly, None, None) for poly in polys]
     for x_s, y_s, label in _SVG_TEXT_RE.findall(text):
         mx, my = float(x_s), sheet_h - float(y_s)
         pt = Point(mx, my)
-        for i, (poly, lab) in enumerate(pairs):
+        for i, (poly, lab, _a) in enumerate(pairs):
             if lab is None and poly.covers(pt):
-                pairs[i] = (poly, label.strip())
+                pairs[i] = (poly, label.strip(), pt)
                 break
     return pairs
 
 
-def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None]]:
+def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]]:
     """Parse one exported DXF sheet into (polygon, label) pairs in model
     coordinates (DXF is y-up like the model, so no flip is needed).
     Cut contours are closed LWPOLYLINEs on layer CUT, labels are TEXT
@@ -772,19 +794,32 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None]]:
             if not ring.is_empty:
                 rings.append(ring)
     rings.sort(key=lambda r: -r.area)
+    # Group rings by nesting depth parity: depth 0 = part exterior,
+    # depth 1 = hole, depth 2 = exterior of a part nested inside another
+    # part's hollow, and so on. Even-odd against part exteriors alone
+    # would swallow parts nested inside hollows.
+    reps = [r.representative_point() for r in rings]
+    parent = [None] * len(rings)
+    for i, r in enumerate(rings):
+        best = None
+        for j, o in enumerate(rings):
+            if j != i and o.area > r.area and o.contains(reps[i]):
+                if best is None or rings[j].area < rings[best].area:
+                    best = j
+        parent[i] = best
+    part_of_ring: dict[int, int] = {}
     parts: list[tuple[Polygon, list]] = []
-    for ring in rings:
-        containers = [ext for ext, _ in parts
-                      if ext.contains(ring.representative_point())]
-        if len(containers) % 2 == 0:
-            parts.append((ring, []))
+    for i, r in enumerate(rings):
+        d, k = 0, i
+        while parent[k] is not None:
+            d += 1
+            k = parent[k]
+        if d % 2 == 0:
+            part_of_ring[i] = len(parts)
+            parts.append((r, []))
         else:
-            smallest = min(containers, key=lambda p: p.area)
-            for ext, holes in parts:
-                if ext is smallest:
-                    holes.append(ring.exterior)
-                    break
-    pairs = [(_sanitize(Polygon(ext.exterior, holes)), None)
+            parts[part_of_ring[parent[i]]][1].append(r.exterior)
+    pairs = [(_sanitize(Polygon(ext.exterior, holes)), None, None)
              for ext, holes in parts]
     for e in msp.query("TEXT MTEXT"):
         if e.dxf.layer != "LABEL":
@@ -798,9 +833,9 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None]]:
             label = e.text
             pos = e.dxf.insert
         pt = Point(pos[0], pos[1])
-        for i, (poly, lab) in enumerate(pairs):
+        for i, (poly, lab, _a) in enumerate(pairs):
             if lab is None and poly.covers(pt):
-                pairs[i] = (poly, label.strip())
+                pairs[i] = (poly, label.strip(), pt)
                 break
     return pairs
 
@@ -840,8 +875,9 @@ def _fold_angle(delta: float) -> float:
     return (delta + 180.0) % 360.0 - 180.0
 
 
-def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
-                         hole_d: float) -> tuple[list[Polygon], int, int]:
+def _restore_orientation(
+        entries: list[tuple[int, float | None, Polygon, Point | None, bool]],
+        hole_d: float) -> tuple[list[Polygon], int, int]:
     """Undo the sheet nesting as far as the sheets allow.
 
     Layers with two or more dowel holes are restored exactly: a hole pair
@@ -849,17 +885,24 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
     (folded into [0, 180) so the pair order does not matter) and translation.
     Transition layers carry both hole sets and bridge the segments this way.
 
-    The folded pair angle leaves a 180 degree ambiguity. It is resolved by
-    contour overlap against the last few placed layers (a single reference
-    layer ties on near-symmetric contours). On an exact tie the branch with
-    the smaller jump of the centroid direction relative to the pair midpoint
-    wins: within a segment the centroid wanders continuously while the wrong
-    branch differs by exactly 180 degrees, so this stays deterministic even
-    where the contours are near-circular and the overlap cannot decide.
+    The folded pair angle leaves a 180 degree ambiguity. The label anchor
+    (the parsed text position - labels are always engraved at the top of
+    the contour in the model frame) is an exact oracle for it: the branch
+    whose anchor points "up" from the contour centroid wins. Only when the
+    anchor is missing or undecisive (label close to the centroid level,
+    e.g. crescent shapes) does the contour overlap against the last few
+    placed layers decide, with the centroid-direction jump as tie-break.
+
+    Mirrored layers (top layer cut flipped in --top-label underside mode,
+    marked with " u") additionally get reflection candidates: the part was
+    mirrored across its dowel-hole line, so reflecting the aligned
+    candidates back across the (normalized) pair line un-mirrors them; the
+    anchor oracle picks the correct branch.
 
     Layers without a matching hole pair are aligned approximately: rotation
     chosen by best overlap with the previous layer (15 degree steps) and
-    translation by centroid. Returns (polys, exact_count, approx_count)."""
+    translation by centroid (mirrored layers also try the reflected
+    variants). Returns (polys, exact_count, approx_count)."""
     polys: list[Polygon] = []
     exact = approx = 0
     prev_poly: Polygon | None = None
@@ -875,9 +918,78 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
             return None
         return math.degrees(math.atan2(c.y - mid.y, c.x - mid.x))
 
-    for _layer, _z, poly in entries:
+    def _anchor_sine(cand: Polygon, anchor: Point | None) -> float | None:
+        """Sine of the centroid -> label anchor direction. In the model
+        frame the label sits at the top of the contour, so the correct
+        branch has a clearly positive sine while the 180 degree branch has
+        the exact opposite."""
+        if anchor is None:
+            return None
+        c = cand.centroid
+        dx, dy = anchor.x - c.x, anchor.y - c.y
+        d = math.hypot(dx, dy)
+        return dy / d if d > 1e-9 else None
+
+    def _variants(cand: Polygon, anchor: Point | None, target: Point,
+                  is_mirrored: bool) -> list[tuple[Polygon, Point | None,
+                                                   Point]]:
+        """The 180 degree pair ambiguity as candidate variants; mirrored
+        layers also try the reflection across the horizontal line through
+        `target` (the normalized dowel-pair line), which un-mirrors the
+        cut-mirrored part. Returns (poly, anchor, target) triples."""
+        out = [(cand, anchor, target)]
+        r180 = rotate(cand, 180.0, origin=target)
+        a180 = (rotate(anchor, 180.0, origin=target)
+                if anchor is not None else None)
+        out.append((r180, a180, target))
+        if is_mirrored:
+            m = (1.0, 0.0, 0.0, -1.0, 0.0, 2.0 * target.y)
+            refl = affine_transform(cand, m)
+            refla = affine_transform(anchor, m) if anchor is not None else None
+            out.append((refl, refla, target))
+            out.append((affine_transform(r180, m),
+                        affine_transform(a180, m) if a180 is not None
+                        else None, target))
+        return out
+
+    def _choose(candidates: list, refs: list[Polygon] | None) -> Polygon:
+        """Pick the best candidate: label-anchor oracle first (exact 180
+        degree decision), then contour overlap against the reference
+        layers, then the centroid-direction jump tie-break."""
+        pool = candidates
+        anchored = [k for k, (_c, a, _t) in enumerate(pool) if a is not None]
+        if anchored:
+            sines = [(_anchor_sine(pool[k][0], pool[k][1]), k)
+                     for k in anchored]
+            best_s = max(s for s, _k in sines)
+            if best_s > 0.05:
+                up = [k for s, k in sines if s >= best_s - 0.02]
+                if len(up) == 1:
+                    return pool[up[0]][0]
+                pool = [pool[k] for k in sorted(up)]
+        if refs:
+            scores = [sum(_iou(cand, r) for r in refs)
+                      for cand, _a, _t in pool]
+            best = max(scores)
+            pool = [c for c, s in zip(pool, scores) if s >= best - 1e-6 * len(refs)]
+        if len(pool) == 1:
+            return pool[0][0]
+
+        def _jump(cand_mid):
+            cand, _a, mid = cand_mid
+            cur = _centroid_angle(cand, mid)
+            ref = _centroid_angle(prev_poly, mid)
+            if cur is None or ref is None:
+                return None
+            return abs(_fold_angle(cur - ref))
+
+        jumps = [(_jump(cm), cm) for cm in pool]
+        defined = [j for j in jumps if j[0] is not None]
+        return (min(defined, key=lambda t: t[0])[1][0]
+                if defined else pool[0][0])
+
+    for _layer, _z, poly, anchor, is_mirrored in entries:
         holes = _find_holes(poly, hole_d)
-        placed = False
         if len(holes) >= 2:
             pairs = sorted(
                 ((holes[i].distance(holes[j]), i, j)
@@ -885,7 +997,7 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
                 key=lambda t: -t[0])
             candidates = []
             if prev_holes:
-                # All previous pairs per distance – a transition layer carries
+                # All previous pairs per distance - a transition layer carries
                 # two hole sets that can share the same pair distance, so the
                 # distance match alone is ambiguous and IoU decides below.
                 prev_pairs: dict[int, list[tuple[int, int]]] = {}
@@ -904,44 +1016,25 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
                         cand = translate(cand,
                                          xoff=(a.x + b.x) / 2.0 - mid.x,
                                          yoff=(a.y + b.y) / 2.0 - mid.y)
+                        anch = None
+                        if anchor is not None:
+                            anch = rotate(Point(anchor.x, anchor.y), ang,
+                                          origin=mid)
+                            anch = translate(anch,
+                                             xoff=(a.x + b.x) / 2.0 - mid.x,
+                                             yoff=(a.y + b.y) / 2.0 - mid.y)
                         # The folded pair angle cannot distinguish the true
-                        # orientation from the one rotated by 180 degrees –
-                        # both variants are candidates and the overlap (with
-                        # the centroid-direction tie-break) decides.
+                        # orientation from the one rotated by 180 degrees -
+                        # both variants are candidates (mirrored layers also
+                        # get their reflections) and the anchor oracle (with
+                        # the overlap tie-breaks) decides.
                         target = Point((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-                        candidates.append((cand, target))
-                        candidates.append((rotate(cand, 180.0, origin=target),
-                                           target))
+                        candidates.extend(_variants(cand, anch, target,
+                                                    is_mirrored))
             if candidates:
-                # Several hole pairs may match by distance (transition layers
-                # carry two hole sets); the correct pair is the one that puts
-                # the layer on top of the previous ones. Overlap against the
-                # last k placed layers avoids a 180 degree branch flip on
-                # near-symmetric contours, where one reference layer ties.
-                refs = memory[-k_mem:] if memory else [prev_poly]
-                scores = [sum(_iou(cand, r) for r in refs) for cand, _m
-                          in candidates]
-                best = max(scores)
-                tied = [cand for cand, s in zip(candidates, scores)
-                        if s >= best - 1e-6 * len(refs)]
-                if len(tied) == 1:
-                    poly, _mid = tied[0]
-                else:
-                    # Exact overlap tie (near-circular contours): the wrong
-                    # branch differs by exactly 180 degrees in the centroid
-                    # direction around the pair midpoint, while the true
-                    # centroid wanders only gradually between layers.
-                    def _jump(cand_mid):
-                        cand, mid = cand_mid
-                        cur = _centroid_angle(cand, mid)
-                        ref = _centroid_angle(prev_poly, mid)
-                        if cur is None or ref is None:
-                            return None
-                        return abs(_fold_angle(cur - ref))
-                    jumps = [(_jump(cm), cm) for cm in tied]
-                    defined = [j for j in jumps if j[0] is not None]
-                    poly, _mid = (min(defined, key=lambda t: t[0])[1]
-                                  if defined else tied[0])
+                refs = memory[-k_mem:] if memory else (
+                    [prev_poly] if prev_poly is not None else None)
+                poly = _choose(candidates, refs)
             else:
                 # First hole pair of the stack: define the reference frame
                 # (pair direction horizontal, pair midpoint at the origin).
@@ -949,24 +1042,38 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
                 ang = -_pair_angle(holes[i], holes[j])
                 mid = Point((holes[i].x + holes[j].x) / 2.0,
                             (holes[i].y + holes[j].y) / 2.0)
-                poly = rotate(poly, ang, origin=mid)
-                poly = translate(poly, xoff=-mid.x, yoff=-mid.y)
+                cand = rotate(poly, ang, origin=mid)
+                cand = translate(cand, xoff=-mid.x, yoff=-mid.y)
+                anch = None
+                if anchor is not None:
+                    anch = rotate(Point(anchor.x, anchor.y), ang, origin=mid)
+                    anch = translate(anch, xoff=-mid.x, yoff=-mid.y)
+                origin = Point(0.0, 0.0)
+                poly = _choose(_variants(cand, anch, origin, is_mirrored),
+                               None)
             exact += 1
         else:
             c = poly.centroid
             if prev_poly is None:
-                poly = translate(poly, xoff=-c.x, yoff=-c.y)
+                cand = translate(poly, xoff=-c.x, yoff=-c.y)
+                anch = (translate(anchor, xoff=-c.x, yoff=-c.y)
+                        if anchor is not None else None)
+                poly = _choose(_variants(cand, anch, Point(0.0, 0.0),
+                                         is_mirrored), None)
             else:
                 pc = prev_poly.centroid
-                best = None
-                best_iou = -1.0
+                candidates = []
                 for step in range(0, 360, 15):
                     cand = translate(rotate(poly, step, origin=c),
                                      xoff=pc.x - c.x, yoff=pc.y - c.y)
-                    iou = _iou(cand, prev_poly)
-                    if iou > best_iou + 1e-9:
-                        best_iou, best = iou, cand
-                poly = best
+                    anch = None
+                    if anchor is not None:
+                        anch = translate(rotate(Point(anchor.x, anchor.y),
+                                                step, origin=c),
+                                         xoff=pc.x - c.x, yoff=pc.y - c.y)
+                    candidates.extend(_variants(cand, anch, pc, is_mirrored))
+                refs = memory[-k_mem:] if memory else [prev_poly]
+                poly = _choose(candidates, refs)
             approx += 1
         if not poly.is_valid:
             poly = poly.buffer(0)
@@ -1048,16 +1155,17 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     else:
         raise SystemExit(
             _("No SVG or DXF files found in {d}.").format(d=svg_dir))
-    entries: list[tuple[int, float | None, Polygon]] = []
+    entries: list[tuple[int, float | None, Polygon, Point | None, bool]] = []
     unlabelled = 0
     for p in paths:
-        for poly, label in parse(p):
+        for poly, label, anchor in parse(p):
             m = _LABEL_RE.match(label) if label else None
             if m is None:
                 unlabelled += 1
                 continue
             z = float(m.group(2)) if m.group(2) is not None else None
-            entries.append((int(m.group(1)), z, poly))
+            mirrored = label.strip().endswith(" u")
+            entries.append((int(m.group(1)), z, poly, anchor, mirrored))
     if not entries:
         raise SystemExit(
             _("No labelled parts found in {d} \u2013 run the slicer with "
@@ -1070,7 +1178,8 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
             _("Layer(s) {l} appear more than once in the SVG files \u2013 "
               "cannot stack them.").format(l=", ".join(map(str, dup))))
     if thickness is None:
-        zs = sorted({round(z, 3) for _l, z, _p in entries if z is not None})
+        zs = sorted({round(z, 3) for _l, z, _p, _a, _m in entries
+                     if z is not None})
         diffs = [b - a for a, b in zip(zs, zs[1:])]
         if not diffs:
             raise SystemExit(
@@ -1082,6 +1191,13 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     if thickness <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))
     polys, exact, approx = _restore_orientation(entries, hole_diameter)
+    n_mirrored = sum(1 for e in entries if e[4])
+    if n_mirrored:
+        print(
+            _("Note: {n} mirrored top layer(s) (label ending in ' u') were "
+              "un-mirrored.").format(n=n_mirrored),
+            file=sys.stderr,
+        )
     if exact == 0:
         print(
             _("No registration holes found \u2013 layer rotation is approximated "
@@ -1097,7 +1213,7 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
         )
     pieces = []
     skipped = 0
-    for (layer, z, _p), poly in zip(entries, polys):
+    for (layer, z, _p, _a, _m), poly in zip(entries, polys):
         z_mid = z if z is not None else (layer - 0.5) * thickness
         try:
             part_mesh = trimesh.creation.extrude_polygon(poly, height=thickness)
@@ -1214,7 +1330,8 @@ def _is_circular(polygon: Polygon, tol: float = 0.02) -> bool:
 
 def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
                          count: int,
-                         forbid: list[tuple[float, float, float]] | None = None
+                         forbid: list[tuple[float, float, float]] | None = None,
+                         covers: dict | None = None
                          ) -> tuple[list[tuple[float, float]] | None, int]:
     """Grid search for hole positions carried by the longest contiguous run
     of layers starting at the first (bottom-most) layer of `sub`.
@@ -1226,7 +1343,14 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
     (None, 0). Ties keep the largest centre distance; a single hole is
     placed as far away from the keep-outs as possible (diametrically
     opposite on rotationally symmetric bodies)."""
-    eros = [p.polygon.buffer(-rad, resolution=16) for p in sub]
+    eros = []
+    for p in sub:
+        base = p.polygon
+        if covers is not None:
+            cov = covers.get(p.layer)
+            if cov is not None:
+                base = base.intersection(cov)
+        eros.append(base.buffer(-rad, resolution=16))
     minx = min(p.polygon.bounds[0] for p in sub)
     maxx = max(p.polygon.bounds[2] for p in sub)
     miny = min(p.polygon.bounds[1] for p in sub)
@@ -1388,7 +1512,59 @@ def _refine_hole_pos(eros: list, pt: tuple[float, float],
     return (x, y)
 
 
-def plan_hole_segments(parts: list[Part], diameter: float
+def _cover_map(parts: list[Part], top_mode: str) -> dict:
+    """Material that hides each layer's top face after assembly:
+    cover[n] = contour(n) \u2229 contour(n+1). The top layer is covered by
+    the layer below in underside mode (its label sits on the flipped
+    underside, and its dowel holes must stay inside that contact area too)
+    and unrestricted otherwise. Returns {layer: Polygon | None}."""
+    by_layer: dict[int, list] = {}
+    for p in parts:
+        by_layer.setdefault(p.layer, []).append(p.polygon)
+    layers = sorted(by_layer)
+    out: dict = {}
+    for i, n in enumerate(layers):
+        if i + 1 < len(layers):
+            out[n] = unary_union(by_layer[layers[i + 1]])
+        else:
+            out[n] = (unary_union(by_layer[layers[-2]])
+                      if top_mode == "underside" and len(layers) >= 2
+                      else None)
+    return out
+
+
+def _mirror_across_line(geom, p1: Point, p2: Point):
+    """Reflect a geometry across the line through p1 and p2."""
+    ang = math.degrees(math.atan2(p2.y - p1.y, p2.x - p1.x))
+    g = translate(geom, xoff=-p1.x, yoff=-p1.y)
+    g = rotate(g, -ang, origin=(0.0, 0.0))
+    g = affine_transform(g, (-1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+    g = rotate(g, ang, origin=(0.0, 0.0))
+    return translate(g, xoff=p1.x, yoff=p1.y)
+
+
+def _mirror_line(parts_top: list[Part], hole_d: float) -> tuple[Point, Point]:
+    """Mirror line for the flipped top layer: through the two dowel holes
+    (largest pair) so the dowels still line up when the part is glued
+    label-down; with one hole through that hole; otherwise through the
+    vertical centre line of the part."""
+    centers = [c for p in parts_top for c in _find_holes(p.polygon, hole_d)]
+    if len(centers) >= 2:
+        best = max(
+            ((centers[i], centers[j])
+             for i in range(len(centers)) for j in range(i + 1, len(centers))),
+            key=lambda t: t[0].distance(t[1]))
+        return best[0], best[1]
+    if len(centers) == 1:
+        return centers[0], Point(centers[0].x, centers[0].y + 1.0)
+    minx, miny, maxx, maxy = unary_union(
+        [p.polygon for p in parts_top]).bounds
+    cx = (minx + maxx) / 2.0
+    return Point(cx, miny), Point(cx, maxy)
+
+
+def plan_hole_segments(parts: list[Part], diameter: float,
+                       covers: dict | None = None
                        ) -> list[tuple[int, int, list[tuple[float, float]]]]:
     """Plan registration holes bottom-up as one or more segments.
 
@@ -1404,8 +1580,10 @@ def plan_hole_segments(parts: list[Part], diameter: float
     a circular cross section. A hollow rotationally symmetric body always
     gets two holes – its dowel necessarily sits off-centre in the material
     ring, and a single dowel lets the layer tilt out of the stacking plane.
-    Layers that no segment covers stay un-drilled. Returns a list of
-    (first_layer, last_layer, positions)."""
+    Layers that no segment covers stay un-drilled. When `covers` is given,
+    hole positions are additionally restricted to the area covered by the
+    neighbouring layer, so the dowel ends stay hidden in the glued model.
+    Returns a list of (first_layer, last_layer, positions)."""
     if diameter <= 0 or not parts:
         return []
     r = diameter / 2.0
@@ -1422,7 +1600,7 @@ def plan_hole_segments(parts: list[Part], diameter: float
                 forbid = [(x, y, keep_out)
                           for x, y in segments[-1][2]]
             positions, lead = _best_hole_positions(
-                parts[idx:], rad, 3.0 * diameter, count, forbid)
+                parts[idx:], rad, 3.0 * diameter, count, forbid, covers)
             if positions is None or lead == 0:
                 break
             l_start = parts[idx].layer
@@ -1491,42 +1669,118 @@ def _widest_segment(geom) -> tuple[float, float, float]:
     return best
 
 
-def label_placement(poly: Polygon, part: Part, thickness: float
-                    ) -> tuple[str, float, float, float] | None:
-    """Choose label text, font size and position inside the part.
-
-    The label sits consistently at the top of the free area (registration
-    holes and the contour are respected via erosion). If the full text does
-    not fit, the font size is reduced and the text shortened; if nothing fits,
-    no label is placed.
-    """
+def _label_band_fit(geom, text: str, max_fs: float):
+    """Scan the allowed geometry top-down for a horizontal band that fits
+    `text`; returns (fs, x, y) or None."""
     pad = 0.5
-    variants = [
-        ("L{layer:02d} z={z:.1f}mm".format(layer=part.layer, z=part.z), 4.0),
-        ("L{layer:02d}".format(layer=part.layer), 4.0),
-        (f"{part.layer}", 4.0),
-    ]
-    for text, max_fs in variants:
-        fs = max_fs
-        while fs >= 1.2:
-            half_h = fs / 2.0 + pad
-            band = poly.buffer(-half_h, join_style=2)
-            if not band.is_empty and band.area > 0:
-                minx, miny, maxx, maxy = band.bounds
-                need = len(text) * 0.62 * fs
-                y = maxy
-                step = max(0.25, (maxy - miny) / 40.0)
-                while y >= miny:
-                    length, cx, _ = _widest_segment(
-                        band.intersection(LineString([(minx, y), (maxx, y)])))
-                    if length >= need:
-                        return text, round(fs, 2), round(cx, 2), round(y, 2)
-                    y -= step
-            fs -= 0.25
+    fs = max_fs
+    while fs >= 1.2:
+        half_h = fs / 2.0 + pad
+        band = geom.buffer(-half_h, join_style=2)
+        if not band.is_empty and band.area > 0:
+            minx, miny, maxx, maxy = band.bounds
+            need = len(text) * 0.62 * fs
+            y = maxy
+            step = max(0.25, (maxy - miny) / 40.0)
+            while y >= miny:
+                length, cx, _ = _widest_segment(
+                    band.intersection(LineString([(minx, y), (maxx, y)])))
+                if length >= need:
+                    return round(fs, 2), round(cx, 2), round(y, 2)
+                y -= step
+        fs -= 0.25
     return None
 
 
-def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
+def _freest_spot(geom) -> tuple[float, float, float] | None:
+    """Freest spot of a geometry: (distance to the boundary, x, y) of its
+    pole of inaccessibility (largest polygon component)."""
+    if geom.is_empty or geom.area <= 0:
+        return None
+    g = geom
+    if hasattr(g, "geoms"):
+        polys = [p for p in g.geoms if p.geom_type == "Polygon" and not p.is_empty]
+        if not polys:
+            return None
+        g = max(polys, key=lambda p: p.area)
+    try:
+        pt = polylabel(g, tolerance=max(0.1, math.sqrt(g.area) / 200.0))
+    except Exception:
+        pt = g.representative_point()
+    d = g.exterior.distance(pt)
+    for ring in g.interiors:
+        d = min(d, Polygon(ring).exterior.distance(pt))
+    return d, pt.x, pt.y
+
+
+def plan_label(poly: Polygon, part: Part, cover,
+               warn_outside_cover: list) -> tuple[str, float, float, float] | None:
+    """Plan the label of one part BEFORE nesting, in model coordinates.
+
+    The label must disappear once the model is glued together, so the
+    allowed area is the part contour intersected with the cover contour of
+    the layer that hides this face (`cover`; None = no cover restriction,
+    e.g. a deliberately visible top label). The text sits at the top of the
+    allowed area. Fallback chain: full text -> "L13" -> "13" -> freest spot
+    of the allowed area -> whole contour (with a console hint). A label is
+    never omitted."""
+    texts = [
+        "L{layer:02d} z={z:.1f}mm".format(layer=part.layer, z=part.z),
+        "L{layer:02d}".format(layer=part.layer),
+        str(part.layer),
+    ]
+    allowed = None
+    if cover is not None:
+        allowed = poly.intersection(cover)
+        if allowed.is_empty or allowed.area <= 0:
+            allowed = None
+    if allowed is not None:
+        for text in texts:
+            fit = _label_band_fit(allowed, text, 4.0)
+            if fit:
+                return text, *fit
+        spot = _freest_spot(allowed)
+        if spot is not None:
+            d, x, y = spot
+            text = texts[-1]
+            fs = max(1.0, min(4.0, 2.0 * d / max(0.62 * len(text), 1.0)))
+            return text, round(fs, 2), round(x, 2), round(y, 2)
+    # Last resort: anywhere on the contour (old behaviour). The label may
+    # stay visible after assembly - tell the user.
+    for text in texts:
+        fit = _label_band_fit(poly, text, 4.0)
+        if fit:
+            warn_outside_cover.append(part.layer)
+            return text, *fit
+    spot = _freest_spot(poly)
+    if spot is not None:
+        d, x, y = spot
+        warn_outside_cover.append(part.layer)
+        text = texts[-1]
+        fs = max(1.0, min(4.0, 2.0 * d / max(0.62 * len(text), 1.0)))
+        return text, round(fs, 2), round(x, 2), round(y, 2)
+    return None
+
+
+def _label_xy(placed: Placed) -> tuple[str, float, float, float] | None:
+    """Placed label of a part: (text, fs, x, y) in sheet coordinates.
+
+    The label was planned in model coordinates before nesting; the nesting
+    rotation `rot` and the placement translation map it onto the sheet. A
+    label rotated about its own anchor keeps that anchor as its centre, so
+    only the position is transformed here - the callers add the text
+    rotation."""
+    if placed.part.label is None:
+        return None
+    text, fs, lx, ly = placed.part.label
+    a = math.radians(placed.rot)
+    ca, sa = math.cos(a), math.sin(a)
+    x = lx * ca - ly * sa + placed.x
+    y = lx * sa + ly * ca + placed.y
+    return text, fs, x, y
+
+
+def export_dxf(sheet: Sheet, path: Path, label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     """Export one sheet as DXF (y-up, millimetre units)."""
     ezdxf = _import_ezdxf()
@@ -1540,38 +1794,41 @@ def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
         _add_polygon_dxf(msp, poly, placed.x, placed.y)
     if label:
         for placed in sheet.parts:
-            poly = placed.part.polygon
-            placement = label_placement(poly, placed.part, thickness)
-            if placement is None:
+            lbl = _label_xy(placed)
+            if lbl is None:
                 continue
-            text, fs, lx, ly = placement
-            cx, cy = lx + placed.x, ly + placed.y
+            text, fs, cx, cy = lbl
             msp.add_text(
                 text,
-                dxfattribs={"layer": "LABEL", "height": fs},
+                dxfattribs={"layer": "LABEL", "height": fs,
+                            "rotation": placed.rot},
             ).set_placement((cx, cy), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)
 
 
 def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
-    pts = [(x + dx, y + dy) for x, y in poly.exterior.coords]
+    # Round to the same precision the SVG export uses (3 decimals):
+    # full float64 coordinates survive an STL round trip badly, because
+    # float32 quantisation can merge almost-identical vertices into
+    # degenerate faces.
+    pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in poly.exterior.coords]
     msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT", "closed": True})
     for ring in poly.interiors:
-        pts = [(x + dx, y + dy) for x, y in ring.coords]
+        pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in ring.coords]
         msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT", "closed": True})
 
 
 def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
-               thickness: float, label: bool,
+               label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     """SVG export with a y-flip: model and DXF y point up, SVG y points down –
     mirror on export so both views show the same orientation."""
-    return _export_svg_inner(sheet, path, sheet_w, sheet_h, thickness, label,
+    return _export_svg_inner(sheet, path, sheet_w, sheet_h, label,
                              cut_color, label_color)
 
 
 def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
-                      thickness: float, label: bool,
+                      label: bool,
                       cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -1593,14 +1850,18 @@ def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                      f'stroke="none" font-family="sans-serif" font-size="4" '
                      f'text-anchor="middle" dominant-baseline="central">')
         for placed in sheet.parts:
-            poly = placed.part.polygon
-            placement = label_placement(poly, placed.part, thickness)
-            if placement is None:
+            lbl = _label_xy(placed)
+            if lbl is None:
                 continue
-            text, fs, lx, ly = placement
-            cx, cy = lx + placed.x, sheet_h - (ly + placed.y)
+            text, fs, cx, cy = lbl
+            cy = sheet_h - cy
+            # SVG y points down, so the model-frame CCW rotation appears
+            # mirrored: rotate by -rot about the text anchor.
+            tr = (f' transform="rotate({-placed.rot:.2f} {cx:.2f} {cy:.2f})"'
+                  if placed.rot else "")
             lines.append(
-                f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>'
+                f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}"'
+                f'{tr}>{text}</text>'
             )
         lines.append("</g>")
     lines.append("</svg>")
@@ -1687,6 +1948,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Scale the model to a target height in mm"))
     parser.add_argument("--label", action=argparse.BooleanOptionalAction, default=True,
                         help=_("Engrave layer numbering on every part (default: on)"))
+    parser.add_argument("--top-label", choices=["underside", "visible", "none"],
+                        default="underside", metavar=_("MODE"),
+                        help=_("Where the topmost layer's label goes: underside "
+                               "cuts the top layer mirrored so the label is "
+                               "engraved on the hidden underside (default), "
+                               "visible keeps it readable after assembly, none "
+                               "omits it"))
     parser.add_argument("--layers", type=str, default=None, metavar=_("LAYERS"),
                         help=_("Only export these layers, e.g. '1,3,7-10' – for "
                                "re-cutting single contours (default: all layers)"))
@@ -1806,7 +2074,8 @@ def main(argv=None):
                         file=sys.stderr,
                     )
         else:
-            plan = plan_hole_segments(parts, args.hole_diameter)
+            plan = plan_hole_segments(parts, args.hole_diameter,
+                                      _cover_map(parts, args.top_label))
             if not plan:
                 print(
                     _("WARNING: no position found for the registration holes that fits "
@@ -1863,6 +2132,62 @@ def main(argv=None):
                                "(model has {n} layers).").format(
                                    n=max(existing)))
 
+    # ---- labels: plan BEFORE nesting, in model coordinates ----
+    top_layer = max(p.layer for p in parts)
+    top_parts = [p for p in parts if p.layer == top_layer]
+    mirror_pts = None
+    top_cover = None
+    if args.label and args.top_label == "underside":
+        # Cut the top layer mirrored so its label lands on the underside:
+        # when it is glued label-down, the label disappears. The mirror line
+        # goes through the dowel holes, so the dowels still line up.
+        mirror_pts = _mirror_line(top_parts, args.hole_diameter)
+        prev_parts = [p for p in parts if p.layer < top_layer]
+        if prev_parts:
+            prev_union = unary_union([p.polygon for p in prev_parts])
+            top_cover = unary_union(
+                [p.polygon for p in top_parts]).intersection(
+                    _mirror_across_line(prev_union, *mirror_pts))
+        for p in top_parts:
+            p.polygon = _mirror_across_line(p.polygon, *mirror_pts)
+            p.mirrored = True
+        print(
+            _("Note: the top layer is cut mirrored with the label on its "
+              "underside (text ends in ' u') - glue it label-down; make "
+              "sure both cardboard surfaces look alike."),
+            file=sys.stderr,
+        )
+
+    label_covers: dict = {}
+    if args.label:
+        by_layer: dict[int, list] = {}
+        for p in parts:
+            by_layer.setdefault(p.layer, []).append(p.polygon)
+        layers_sorted = sorted(by_layer)
+        for i, n in enumerate(layers_sorted):
+            if i + 1 < len(layers_sorted):
+                label_covers[n] = unary_union(by_layer[layers_sorted[i + 1]])
+            elif args.top_label == "underside":
+                label_covers[n] = top_cover  # mirrored frame, may be None
+            else:  # visible: the label deliberately stays readable
+                label_covers[n] = None
+        warn_outside: list[int] = []
+        for p in parts:
+            if p.layer == top_layer and args.top_label == "none":
+                continue
+            lbl = plan_label(p.polygon, p, label_covers.get(p.layer),
+                             warn_outside)
+            if lbl and p.mirrored:
+                lbl = (lbl[0] + " u", *lbl[1:])
+            p.label = lbl
+        for n in sorted(set(warn_outside)):
+            print(
+                _("Note: layer {n}'s label does not fit into the area hidden "
+                  "by the neighbouring layer - it was placed anywhere on the "
+                  "contour and may stay visible after assembly.").format(n=n),
+                file=sys.stderr,
+            )
+
     cut_color = normalize_color(args.cut_color, "--cut-color")
     label_color = normalize_color(args.label_color, "--label-color")
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1874,12 +2199,10 @@ def main(argv=None):
             stem = args.output_dir / f"{rank:03d}"
             if "dxf" in args.format:
                 export_single_part_dxf(part, stem.with_suffix(".dxf"),
-                                       args.label, thickness,
-                                       cut_color, label_color)
+                                       args.label, cut_color, label_color)
             if "svg" in args.format:
                 export_single_part_svg(part, stem.with_suffix(".svg"),
-                                       args.label, thickness,
-                                       cut_color, label_color)
+                                       args.label, cut_color, label_color)
         print(_("Wrote files for {n} part(s) to {d}/").format(
             n=len(order), d=args.output_dir))
         return
@@ -1905,11 +2228,11 @@ def main(argv=None):
     for sheet, tag in zip(sheets, tags):
         stem = tag if tag_counts[tag] == 1 else f"{tag}_{sheet.index:02d}"
         if "dxf" in args.format:
-            export_dxf(sheet, args.output_dir / f"{stem}.dxf", thickness, args.label,
+            export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.label,
                        cut_color, label_color)
         if "svg" in args.format:
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
-                       args.sheet_height, thickness, args.label,
+                       args.sheet_height, args.label,
                        cut_color, label_color)
         print(_("  {stem}: {n} part(s)").format(stem=stem, n=len(sheet.parts)))
     print(_("Done: output in {d}/").format(d=args.output_dir))

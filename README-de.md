@@ -66,6 +66,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--scale` | Modell uniform skalieren (Faktor) | – |
 | `--height` | Modell auf Zielhöhe in mm skalieren (alternativ zu `--scale`) | – |
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
+| `--top-label` | Wo das Label der obersten Schicht landet: `underside` schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (mit dem Label nach unten kleben; beide Kartonflächen sollten gleich aussehen), `visible` lässt es nach dem Zusammenbau lesbar, `none` lässt es weg | `underside` |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
@@ -147,6 +148,13 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    werden – beim Zusammenbau richten sie sich über die Dowels aus.
 6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
    **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
+   Beschriftungen werden so geplant, dass sie nach dem Zusammenbau **verschwinden**:
+   jedes Label sitzt in der Fläche, die die Nachbarschicht verdeckt (Ausweich:
+   irgendwo auf der Kontur, mit Hinweis in der Konsole). Das Label der obersten
+   Schicht landet standardmäßig auf der verdeckten Unterseite
+   (`--top-label underside`): die Schicht wird gespiegelt geschnitten, ihr
+   Labeltext endet auf ` u`, und sie muss mit dem Label nach unten geklebt
+   werden.
    Mit `--layers` werden nur die gewählten Ebenen exportiert (die Passlöcher
    bleiben an der aus dem Gesamtmodell berechneten Position, damit Nachschnitt-
    Teile auf dieselben Dowels passen); mit `--single-parts` wird jedes Teil als
@@ -181,8 +189,12 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
   benachbarter Schichten bestimmen – das Werkzeug warnt, und das Ergebnis kann
   "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Für eine
   exakt ausgerichtete Rekonstruktion mit `--holes` exportieren.
-- Das Ergebnis wird als Ganzes auf seine minimale Bounding-Box gedreht, damit
-  sich der Grundriss direkt mit dem Original vergleichen lässt.
+- **Die gespiegelte oberste Schicht wird zurückgespiegelt.** Mit
+  `--top-label underside` endet das Label der obersten Schicht auf ` u`; die
+  Rekonstruktion spiegelt diese Schicht zurück, sodass das Modell dem
+  Original-Mesh entspricht.
+- Das Ergebnis wird als Ganzes so gedreht, dass die Hauptachse des Grundrisses
+  horizontal liegt, damit sich dieser direkt mit dem Original vergleichen lässt.
 - Die Konturen sind kerf-kompensiert wie exportiert: für einen 1:1-Vergleich
   mit dem ursprünglichen Mesh den Export mit `--kerf 0` fahren.
 
@@ -199,12 +211,20 @@ Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
 | Blau (`#0000FF`, DXF-Farbe 5) | Schicht-Beschriftung | Gravur/Markierung, niedrige Leistung |
 
 Die Farben lassen sich per `--cut-color` / `--label-color` anpassen (DXF erhält
-automatisch die nächstgelegene Indexfarbe). Beschriftungen werden außerdem **oben**
-im Teil platziert – oberhalb der Passlöcher, sofern die Restfläche die Schriftbreite
-hergibt – und **adaptiv skaliert**: passt „L47 z=93.0mm“ nicht ins Teil, wird zuerst
+automatisch die nächstgelegene Indexfarbe). Beschriftungen werden **in der Fläche
+platziert, die die Nachbarschicht verdeckt** – oberhalb der Passlöcher, sofern
+diese Fläche die Schriftbreite hergibt – und bleiben dadurch nach dem Zusammenbau
+verborgen; passt es nirgends, weicht das Label auf eine freie Stelle der Kontur
+aus und die Konsole gibt einen Hinweis aus. Sie werden **adaptiv skaliert**: passt
+„L47 z=93.0mm“ nicht ins Teil, wird zuerst
 die Schrift verkleinert, dann auf „L47“ bzw. nur die Nummer gekürzt; passt gar nichts
 mehr, bleibt das Teil unbeschriftet. Große Teile behalten die 4-mm-Schrift mit
-voller Information.
+voller Information. Das Label der obersten Schicht wird standardmäßig auf die
+verdeckte Unterseite graviert (`--top-label underside`): die Schicht wird
+gespiegelt geschnitten (Labeltext endet auf ` u`) und muss mit dem Label nach
+unten geklebt werden – beide Kartonflächen sollten gleich aussehen.
+`--top-label visible` lässt das Label nach dem Zusammenbau lesbar, `none` lässt
+es weg.
 
 Die beiden Passlöcher eines Segments werden mit möglichst großem Abstand
 platziert, damit ein stabiler Materialsteg zwischen ihnen bleibt.
