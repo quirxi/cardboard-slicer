@@ -2,6 +2,7 @@ trimesh>=4.0
 ezdxf>=1.1
 shapely>=2.0
 mapbox-earcut>=2.0  # polygon triangulation for --reconstruct
+manifold3d>=3.0  # fallback triangulation engine for --reconstruct
 numpy>=1.24
 scipy>=1.10
 networkx>=3.0

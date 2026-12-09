@@ -25,6 +25,10 @@ Danach `python slicer.py …` mit aktivierter Umgebung verwenden. Alternativ
 funktionieren auch `pipx`-Setups oder conda – `--break-system-packages` sollte
 dagegen nicht verwendet werden.
 
+`--reconstruct` braucht eine Triangulations-Engine, um die Konturen zu einem
+3D-Modell zu extrudieren: `mapbox-earcut` (primär) oder `manifold3d`
+(Fallback); beide stehen in der `requirements.txt`.
+
 Die Abhängigkeit `ezdxf` wird nur für DXF-Ausgabe/-Eingabe benötigt: Wer nur
 SVG-Bögen erzeugt (oder aus SVG-Dateien rekonstruiert), kommt auch ohne sie
 aus; bei Nutzung einer DXF-Funktion meldet das Programm, wie sie zu
