@@ -29,6 +29,11 @@ dagegen nicht verwendet werden.
 3D-Modell zu extrudieren: `mapbox-earcut` (primär) oder `manifold3d`
 (Fallback); beide stehen in der `requirements.txt`.
 
+Die Abhängigkeit `ezdxf` wird nur für DXF-Ausgabe/-Eingabe benötigt: Wer nur
+SVG-Bögen erzeugt (oder aus SVG-Dateien rekonstruiert), kommt auch ohne sie
+aus; bei Nutzung einer DXF-Funktion meldet das Programm, wie sie zu
+installieren ist.
+
 ## Nutzung
 
 ```bash

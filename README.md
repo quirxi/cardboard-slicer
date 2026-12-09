@@ -28,6 +28,10 @@ setups or conda work as well – do **not** use `--break-system-packages`.
 3D model: `mapbox-earcut` (primary) or `manifold3d` (fallback); both are in
 `requirements.txt`.
 
+The `ezdxf` dependency is only needed for DXF output/input: if you only
+generate SVG sheets (or reconstruct from SVG files), the program runs
+without it and reports how to install it if a DXF feature is used.
+
 ## Usage
 
 ```bash
