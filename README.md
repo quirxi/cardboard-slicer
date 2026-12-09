@@ -63,6 +63,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--scale` | Scale the model uniformly (factor) | – |
 | `--height` | Scale the model to a target height in mm (alternative to `--scale`) | – |
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
+| `--top-label` | Where the topmost layer's label goes: `underside` cuts the top layer mirrored so the label is engraved on the hidden underside (glue it label-down; both cardboard surfaces should look alike), `visible` keeps it readable after assembly, `none` omits it | `underside` |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
@@ -143,6 +144,11 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    assembly each part is aligned by sliding it onto the dowels.
 6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
    **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
+   Labels are planned so they **disappear after assembly**: each label sits in
+   the area that the neighbouring layer covers (fallback: anywhere on the
+   contour, with a console note). The topmost layer's label goes to the hidden
+   underside by default (`--top-label underside`): the layer is cut mirrored,
+   its label text ends in ` u`, and it must be glued label-down.
    With `--layers` only the selected layers are exported (holes stay at the
    position computed from the full model, so re-cut parts fit the same dowels);
    with `--single-parts` each part becomes its own numbered file without a
@@ -174,8 +180,11 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
   approximated from the contour overlap of neighbouring layers – the tool
   warns and the result may look twisted, while every cross-section stays
   correct. Export with `--holes` for an exactly aligned reconstruction.
-- The result is rotated as a whole to its minimal bounding box, so the
-  footprint can be compared directly with the original model.
+- **The mirrored top layer is un-mirrored.** With `--top-label underside` the
+  top layer's label ends in ` u`; the reconstruction reflects that layer back,
+  so the model matches the original mesh.
+- The result is rotated as a whole so the footprint's principal axis lies
+  horizontal, so it can be compared directly with the original model.
 - The contours are kerf-compensated as exported: run the export with
   `--kerf 0` for a 1:1 comparison against the original mesh.
 
@@ -192,11 +201,17 @@ Assignment is done via colors, so it works independently of the software:
 | Blue (`#0000FF`, DXF color 5) | Layer labels | Engrave/mark, low power |
 
 The colors can be changed via `--cut-color` / `--label-color` (DXF automatically
-receives the closest indexed color). Labels are also placed **at the top** of each
-part – above the registration holes wherever the remaining area fits the text –
-and are **adaptive**: if “L47 z=93.0mm” does not fit, the font is shrunk first,
+receives the closest indexed color). Labels are placed **inside the area that
+the neighbouring layer covers** – above the registration holes wherever that
+area fits the text – so they are hidden after assembly; if no such spot fits,
+the label falls back to any free spot on the contour and a note is printed.
+They are **adaptive**: if “L47 z=93.0mm” does not fit, the font is shrunk first,
 then shortened to “L47” or just the number; if nothing fits, the part stays
-unlabelled. Large parts keep the 4 mm font with full information.
+unlabelled. Large parts keep the 4 mm font with full information. The topmost
+layer's label is engraved on the hidden underside by default
+(`--top-label underside`): the layer is cut mirrored (label text ends in ` u`)
+and must be glued label-down – make sure both cardboard surfaces look alike.
+`--top-label visible` keeps the label readable after assembly, `none` omits it.
 
 The two registration holes of a segment are placed as far apart as possible so
 that a stable material bridge remains between them.

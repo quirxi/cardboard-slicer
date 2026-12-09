@@ -423,3 +423,21 @@ msgid ""
 msgstr ""
 "--reconstruct braucht eine Triangulations-Engine (mapbox_earcut, manifold3d "
 "oder triangle) – installiere eine mit: pip install mapbox-earcut manifold3d"
+
+msgid "FILE"
+msgstr "DATEI"
+
+msgid "MODE"
+msgstr "MODUS"
+
+msgid "Where the topmost layer's label goes: underside cuts the top layer mirrored so the label is engraved on the hidden underside (default), visible keeps it readable after assembly, none omits it"
+msgstr "Wo das Label der obersten Schicht landet: underside schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (Standard), visible lässt es nach dem Zusammenbau lesbar, none lässt es weg"
+
+msgid "Note: the top layer is cut mirrored with the label on its underside (text ends in ' u') - glue it label-down; make sure both cardboard surfaces look alike."
+msgstr "Hinweis: Die oberste Schicht wird gespiegelt geschnitten, mit dem Label auf ihrer Unterseite (Text endet auf ' u') - klebe sie mit dem Label nach unten; beide Kartonflächen sollten gleich aussehen."
+
+msgid "Note: layer {n}'s label does not fit into the area hidden by the neighbouring layer - it was placed anywhere on the contour and may stay visible after assembly."
+msgstr "Hinweis: Das Label der Schicht {n} passt nicht in den Bereich, der von der Nachbarschicht verdeckt wird - es wurde an einer beliebigen Stelle der Kontur platziert und kann nach dem Zusammenbau sichtbar bleiben."
+
+msgid "Note: {n} mirrored top layer(s) (label ending in ' u') were un-mirrored."
+msgstr "Hinweis: {n} gespiegelte oberste Schicht(en) (Label endet auf ' u') wurden gespiegelt zurückgesetzt."
