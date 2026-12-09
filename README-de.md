@@ -201,6 +201,18 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 Die Konsole gibt die Anzahl rekonstruierter Schichten, fehlende Schichten und
 die Bounding-Box des Ergebnisses aus.
 
+### Die Rekonstruktion automatisch überprüfen
+
+`tests/check_reconstruction.py ORIGINAL RECONSTRUIERT --thickness T` richtet
+die Rekonstruktion am Original-Mesh aus (nur starre Bewegung - eine gespiegelte
+Rekonstruktion wird abgelehnt) und prüft, dass die Oberflächenabweichung
+flächengewichteter Sample-Punkte innerhalb der Schichtstufen-Grenze bleibt.
+Es besteht, wenn sich die Rekonstruktion vom Original ausschließlich durch die
+Schichtstufen unterscheidet (`--verbose` gibt die Distanz-Perzentile aus). Die
+GitHub-Actions-Workflow `.github/workflows/reconstruct.yml` führt genau das bei
+ejedem Push und Pull Request für die Modelle in `tests/` aus: Slicen
+(`--kerf 0 --holes`) → `--reconstruct` → Check.
+
 ### Farbkonvention für Lasersoftware
 
 Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:

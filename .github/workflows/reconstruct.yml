@@ -1,0 +1,52 @@
+name: reconstruct
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  reconstruct:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: cone, path: tests/cone/cone.stl }
+          - { name: teardrop, path: tests/teardrop/teardrop.stl }
+          - { name: teardrop-hollow, path: tests/teardrop-hollow/TeardropHollow.stl }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Slice ${{ matrix.name }}
+        run: |
+          python3 slicer.py "${{ matrix.path }}" \
+            --thickness 5 \
+            --output-dir "out/${{ matrix.name }}" \
+            --sheet-width 1200 --sheet-height 600 --margin 10 \
+            --kerf 0 --holes --format svg
+
+      - name: Reconstruct ${{ matrix.name }}
+        run: |
+          python3 slicer.py --reconstruct "out/${{ matrix.name }}" \
+            --output-dir "out/${{ matrix.name }}"
+
+      - name: Check ${{ matrix.name }} against the staircase bound
+        run: |
+          python3 tests/check_reconstruction.py \
+            "${{ matrix.path }}" "out/${{ matrix.name }}/reconstructed.stl" \
+            --thickness 5 --verbose
+
+      - name: Upload the reconstruction
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconstructed-${{ matrix.name }}
+          path: out/${{ matrix.name }}

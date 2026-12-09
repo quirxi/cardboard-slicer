@@ -191,6 +191,18 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 The console prints the number of reconstructed layers, missing layers and the
 bounding box of the result.
 
+### Verify the reconstruction automatically
+
+`tests/check_reconstruction.py ORIGINAL RECONSTRUCTED --thickness T` aligns the
+reconstruction to the original mesh (rigid motion only - a mirrored
+reconstruction is rejected) and verifies that the surface deviation of
+area-weighted sample points stays within the layer staircase bound. It passes
+when the reconstruction differs from the original by nothing but the staircase
+(`--verbose` prints the distance percentiles). The GitHub Actions workflow
+`.github/workflows/reconstruct.yml` runs exactly this on every push and pull
+request for the models in `tests/`: slice (`--kerf 0 --holes`) →
+`--reconstruct` → check.
+
 ### Color convention for laser software
 
 Assignment is done via colors, so it works independently of the software:
