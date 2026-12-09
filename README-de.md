@@ -40,6 +40,10 @@ Nur bei sehr vollen Bögen, bei denen das Aufzählen aller Schichten den
 Dateinamen zu lang für das Dateisystem machen würde, fällt der Name auf
 erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 
+Mit `--reconstruct` wird kein Eingabe-Mesh benötigt – das Werkzeug baut aus
+einem Verzeichnis mit exportierten SVG-Bögen wieder ein Modell auf (siehe
+[Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)).
+
 ### Wichtige Parameter
 
 | Parameter | Bedeutung | Standard |
@@ -55,6 +59,8 @@ erste und letzte Schicht zurück (z. B. `L13-L75.svg`).
 | `--label` / `--no-label` | Schichtnummer + Z-Höhe auf jedes Teil schreiben | an |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
+| `--reconstruct DIR` | Aus den exportierten SVG-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben | – |
+| `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | `reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
@@ -138,6 +144,36 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
    Laser-Workflows.
 
+### Rekonstruktion als Prüfung
+
+Die geschnittenen Bögen enthalten jede Schichtkontur samt Beschriftung – genug
+Information, um das Modell wieder aufzubauen. `--reconstruct DIR` liest alle
+`*.svg`-Dateien eines Verzeichnisses, parst die Schnittkontur und das Label
+(`L13 z=25.0mm`) jedes Teils, extrudiert es mit `--thickness` und stapelt das
+Ergebnis auf der beschrifteten Z-Höhe:
+
+```bash
+python3 slicer.py --reconstruct out --thickness 2 --model check.stl
+```
+
+- **Export mit eingeschalteten Beschriftungen fahren** (Standard): Teile ohne
+  lesbare Beschriftung werden übersprungen und gemeldet. Schichten ohne
+  Beschriftung (z. B. eine sehr schmale Spitze) fehlen in der Rekonstruktion.
+- **Dasselbe `--thickness` wie beim Exportlauf verwenden** – es setzt die
+  Extrusionshöhe und den Schichtabstand. Enthält ein Label keine Z-Höhe, wird
+  die Ausweichposition `(Schicht − 0,5) × thickness` verwendet.
+- **Teile werden auf ihrem Flächenschwerpunkt zentriert.** Das Nesting darf
+  Teile in nicht rückrechenbarer Weise drehen und verschieben; die
+  Rekonstruktion prüft daher Schichtformen, Lochpositionen, Schichtzahl und
+  Volumen – nicht die ursprüngliche globale Ausrichtung.
+  Rotationssymmetrische Modelle kommen exakt heraus; andere können "verdrillt"
+  aussehen, obwohl jede Querschnittsform korrekt ist.
+- Die Konturen sind kerf-kompensiert wie exportiert: für einen 1:1-Vergleich
+  mit dem ursprünglichen Mesh den Export mit `--kerf 0` fahren.
+
+Die Konsole gibt die Anzahl rekonstruierter Schichten, fehlende Schichten und
+die Bounding-Box des Ergebnisses aus.
+
 ### Farbkonvention für Lasersoftware
 
 Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
@@ -212,6 +248,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply und tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
+python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # baut das Modell aus den Bögen wieder auf
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 ```
 

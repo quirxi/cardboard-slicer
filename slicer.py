@@ -650,6 +650,150 @@ def export_single_part_svg(part: Part, path: Path, label: bool, thickness: float
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+_SVG_VIEWBOX_RE = re.compile(r'viewBox="0 0 ([\d.]+) ([\d.]+)"')
+_SVG_PATH_RE = re.compile(r'<path d="([^"]+)"')
+_SVG_TEXT_RE = re.compile(
+    r'<text x="([-.\d]+)" y="([-.\d]+)"[^>]*>([^<]+)</text>')
+_COORD_RE = re.compile(r'[ML]\s+(-?[\d.]+)\s+(-?[\d.]+)')
+_LABEL_RE = re.compile(r'^L?(\d+)(?:\s+z=(-?[\d.]+)mm)?')
+
+
+def _parse_cut_path(d: str, sheet_h: float) -> Polygon | None:
+    """Parse one exported CUT path (M/L/Z subpaths in y-down SVG space)
+    into a shapely polygon in model coordinates (y flipped back up).
+    The first subpath is the exterior, the rest are holes."""
+    rings = []
+    for sub in d.split("M"):
+        pts = [(float(x), sheet_h - float(y))
+               for x, y in _COORD_RE.findall(sub)]
+        if len(pts) >= 3:
+            if pts[0] == pts[-1]:
+                pts.pop()
+            rings.append(pts)
+    if not rings:
+        return None
+    return orient(Polygon(rings[0], rings[1:]), 1.0)
+
+
+def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None]]:
+    """Parse one exported SVG (sheet or single part) into (polygon, label)
+    pairs with polygons in model coordinates.
+
+    The label text ("L13 z=60.0mm", "L13" or "13") is assigned to the part
+    whose area contains the text anchor point; parts without a readable
+    label get None."""
+    text = path.read_text(encoding="utf-8")
+    vb = _SVG_VIEWBOX_RE.search(text)
+    if not vb:
+        raise SystemExit(
+            _("Could not parse {f} \u2013 no viewBox found.").format(f=path))
+    sheet_h = float(vb.group(2))
+    polys = [p for p in (_parse_cut_path(d, sheet_h)
+                         for d in _SVG_PATH_RE.findall(text))
+             if p is not None and not p.is_empty]
+    pairs = [(poly, None) for poly in polys]
+    for x_s, y_s, label in _SVG_TEXT_RE.findall(text):
+        mx, my = float(x_s), sheet_h - float(y_s)
+        pt = Point(mx, my)
+        for i, (poly, lab) in enumerate(pairs):
+            if lab is None and poly.covers(pt):
+                pairs[i] = (poly, label.strip())
+                break
+    return pairs
+
+
+def reconstruct_from_sheets(svg_dir: Path, thickness: float, model_out: Path):
+    """Read every *.svg in `svg_dir` (sheet or single-part export), stack
+    the labelled parts at their labelled heights and write the reconstructed
+    model to `model_out` (format chosen by the file extension)."""
+    paths = sorted(svg_dir.glob("*.svg"))
+    if not paths:
+        raise SystemExit(_("No SVG files found in {d}.").format(d=svg_dir))
+    entries: list[tuple[int, float | None, Polygon]] = []
+    unlabelled = 0
+    for p in paths:
+        for poly, label in parse_sheet_svg(p):
+            m = _LABEL_RE.match(label) if label else None
+            if m is None:
+                unlabelled += 1
+                continue
+            z = float(m.group(2)) if m.group(2) is not None else None
+            entries.append((int(m.group(1)), z, poly))
+    if not entries:
+        raise SystemExit(
+            _("No labelled parts found in {d} \u2013 run the slicer with "
+              "labels enabled (default) so every part can be assigned to "
+              "its layer.").format(d=svg_dir))
+    entries.sort(key=lambda e: e[0])
+    dup = sorted(l for l, c in Counter(e[0] for e in entries).items() if c > 1)
+    if dup:
+        raise SystemExit(
+            _("Layer(s) {l} appear more than once in the SVG files \u2013 "
+              "cannot stack them.").format(l=", ".join(map(str, dup))))
+    pieces = []
+    skipped = 0
+    for layer, z, poly in entries:
+        # Nesting rotation/translation is not recoverable from the sheets, so
+        # every layer is centred on its area centroid before stacking.
+        c = poly.centroid
+        poly = translate(poly, xoff=-c.x, yoff=-c.y)
+        z_mid = z if z is not None else (layer - 0.5) * thickness
+        try:
+            part_mesh = trimesh.creation.extrude_polygon(poly, height=thickness)
+        except Exception as exc:
+            print(
+                _("WARNING: could not extrude layer {l}: {e}").format(
+                    l=layer, e=exc),
+                file=sys.stderr,
+            )
+            skipped += 1
+            continue
+        part_mesh.apply_translation([0, 0, z_mid - thickness / 2.0])
+        pieces.append(part_mesh)
+    if not pieces:
+        raise SystemExit(_("No layer could be extruded."))
+    ext = model_out.suffix.lower()
+    if ext not in (".stl", ".obj", ".ply"):
+        raise SystemExit(
+            _("Unsupported model format '{e}' \u2013 use stl, obj or ply.").format(
+                e=ext or model_out.name))
+    model_out.parent.mkdir(parents=True, exist_ok=True)
+    mesh = trimesh.util.concatenate(pieces)
+    mesh.export(model_out)
+    layers = [e[0] for e in entries]
+    missing = [l for l in range(min(layers), max(layers) + 1)
+               if l not in set(layers)]
+    print(_("Reconstructed {n} layers from {f} SVG file(s).").format(
+        n=len(pieces), f=len(paths)))
+    if missing:
+        print(
+            _("Missing layers: {l}.").format(l=", ".join(map(str, missing))),
+            file=sys.stderr,
+        )
+    if unlabelled:
+        print(
+            _("Note: {n} part(s) had no readable label and were skipped.").format(
+                n=unlabelled),
+            file=sys.stderr,
+        )
+    if skipped:
+        print(
+            _("Note: {n} layer(s) could not be extruded and were skipped.").format(
+                n=skipped),
+            file=sys.stderr,
+        )
+    print(_("Model: {w:.1f} x {d:.1f} x {h:.1f} mm written to {f}").format(
+        w=mesh.bounds[1][0] - mesh.bounds[0][0],
+        d=mesh.bounds[1][1] - mesh.bounds[0][1],
+        h=mesh.bounds[1][2] - mesh.bounds[0][2],
+        f=model_out))
+    print(
+        _("Note: the contours are kerf-compensated \u2013 generate with "
+          "--kerf 0 for a 1:1 comparison with the original mesh."),
+        file=sys.stderr,
+    )
+
+
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
     positions = []
@@ -1136,7 +1280,16 @@ def build_parser() -> argparse.ArgumentParser:
         description=_("Slice a 3D model into lasercut layers for stacked "
                       "cardboard construction.")
     )
-    parser.add_argument("input", type=Path, help=_("Input file: STL, OBJ or PLY"))
+    parser.add_argument("input", nargs="?", type=Path, default=None,
+                        help=_("Input file: STL, OBJ or PLY (not needed with "
+                               "--reconstruct)"))
+    parser.add_argument("--reconstruct", type=Path, default=None, metavar=_("DIR"),
+                        help=_("Rebuild a 3D model from the exported SVG files "
+                               "in DIR instead of slicing"))
+    parser.add_argument("--model", type=Path, default=None, metavar=_("FILE"),
+                        help=_("Output file for --reconstruct; the extension "
+                               "picks the format: stl, obj or ply "
+                               "(default: reconstructed.stl)"))
     parser.add_argument("--thickness", type=float, default=2.0, metavar=_("MM"),
                         help=_("Cardboard thickness / layer spacing in mm (default: 2)"))
     parser.add_argument("--format", nargs="+", choices=["dxf", "svg"], default=["dxf", "svg"],
@@ -1221,6 +1374,17 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     setup_i18n(_detect_lang(argv))
     args = build_parser().parse_args(argv)
+
+    if args.reconstruct:
+        if args.input:
+            raise SystemExit(
+                _("Give either an input mesh or --reconstruct, not both."))
+        reconstruct_from_sheets(args.reconstruct, args.thickness,
+                                args.model or Path("reconstructed.stl"))
+        return
+    if not args.input:
+        raise SystemExit(
+            _("Please provide an input mesh (STL/OBJ/PLY) or --reconstruct DIR."))
 
     if args.thickness <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))

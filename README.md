@@ -38,6 +38,10 @@ which layers are cut on which sheet. Only for very full sheets, where
 listing every layer would make the name too long for the file system, the
 name falls back to first and last layer (e.g. `L13-L75.svg`).
 
+With `--reconstruct` no input mesh is needed – the tool rebuilds a model
+from previously exported SVG sheets (see [Verify by
+reconstructing](#verify-by-reconstructing)).
+
 ### Important parameters
 
 | Parameter | Meaning | Default |
@@ -53,6 +57,8 @@ name falls back to first and last layer (e.g. `L13-L75.svg`).
 | `--label` / `--no-label` | Write layer number + z height on every part | on |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
+| `--reconstruct DIR` | Rebuild a 3D model from the exported SVG sheets in DIR (verification tool, see below); no input mesh is given | – |
+| `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | `reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
 | `--hole-diameter` | Diameter of the registration holes in mm | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
@@ -134,6 +140,35 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    with `--single-parts` each part becomes its own numbered file without a
    sheet, ready for scripted laser workflows.
 
+### Verify by reconstructing
+
+The cut sheets contain every layer contour plus its label – enough information
+to rebuild the model. `--reconstruct DIR` reads all `*.svg` files in a directory,
+parses each part's cut contour and its label (`L13 z=25.0mm`), extrudes it by
+`--thickness` and stacks the result at its labelled z height:
+
+```bash
+python3 slicer.py --reconstruct out --thickness 2 --model check.stl
+```
+
+- **Run the export with labels on** (default): parts without a readable label
+  are skipped and reported. Layers without labels (e.g. a very narrow tip)
+  are missing in the reconstruction.
+- **Use the same `--thickness` as in the export run** – it sets the extrusion
+  height and the layer spacing. If a label contains no z height, the fallback
+  position `(layer − 0.5) × thickness` is used.
+- **Parts are centred on their area centroid.** The sheet nesting may rotate
+  and move parts in ways that cannot be undone from the sheets, so the
+  reconstruction verifies layer shapes, hole positions, layer count and volume
+  – not the original global orientation. Rotationally symmetric models come
+  out exact; others may look "twisted" while every cross-section is still
+  correct.
+- The contours are kerf-compensated as exported: run the export with
+  `--kerf 0` for a 1:1 comparison against the original mesh.
+
+The console prints the number of reconstructed layers, missing layers and the
+bounding box of the result.
+
 ### Color convention for laser software
 
 Assignment is done via colors, so it works independently of the software:
@@ -208,6 +243,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # creates tests/cone/cone.stl/.obj/.ply and tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
+python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # rebuilds the model from the sheets
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 ```
 
