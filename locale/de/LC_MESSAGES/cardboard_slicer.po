@@ -215,6 +215,12 @@ msgstr ""
 "installiere es mit: pip install {mod}"
 
 msgid ""
+"ezdxf is needed for DXF output/input – install it with: pip install ezdxf"
+msgstr ""
+"ezdxf wird für DXF-Ausgabe/-Eingabe benötigt – installiere es mit: "
+"pip install ezdxf"
+
+msgid ""
 "Manual registration hole position(s) in model coordinates as x,y; two "
 "positions separated by ';' (overrides the automatic placement)"
 msgstr ""
