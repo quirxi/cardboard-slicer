@@ -25,6 +25,10 @@ Danach `python slicer.py …` mit aktivierter Umgebung verwenden. Alternativ
 funktionieren auch `pipx`-Setups oder conda – `--break-system-packages` sollte
 dagegen nicht verwendet werden.
 
+`--reconstruct` braucht eine Triangulations-Engine, um die Konturen zu einem
+3D-Modell zu extrudieren: `mapbox-earcut` (primär) oder `manifold3d`
+(Fallback); beide stehen in der `requirements.txt`.
+
 ## Nutzung
 
 ```bash

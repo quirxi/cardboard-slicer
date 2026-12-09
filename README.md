@@ -24,6 +24,10 @@ pip install -r requirements.txt
 Then run `python slicer.py …` inside the activated environment. `pipx`-based
 setups or conda work as well – do **not** use `--break-system-packages`.
 
+`--reconstruct` needs a triangulation engine to extrude the contours into a
+3D model: `mapbox-earcut` (primary) or `manifold3d` (fallback); both are in
+`requirements.txt`.
+
 ## Usage
 
 ```bash

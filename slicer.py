@@ -589,6 +589,22 @@ def parse_layers(text: str) -> list[int]:
     return sorted(layers)
 
 
+def _check_triangulation_engine():
+    """trimesh needs one of the optional triangulation engines (mapbox_earcut,
+    manifold3d or triangle) to extrude polygons for --reconstruct. Fail fast
+    with a helpful message instead of warning once per layer."""
+    for mod in ("mapbox_earcut", "manifold3d", "triangle"):
+        try:
+            __import__(mod)
+            return
+        except ImportError:
+            continue
+    raise SystemExit(
+        _("--reconstruct needs a triangulation engine (mapbox_earcut, "
+          "manifold3d or triangle) – install one with: "
+          "pip install mapbox-earcut manifold3d"))
+
+
 def export_single_part_dxf(part: Part, path: Path, label: bool, thickness: float,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF"):
@@ -954,6 +970,7 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     export), stack the labelled parts at their labelled heights and write the
     reconstructed model to `model_out` (format chosen by the file extension).
     Without `thickness`, it is derived from the label z heights."""
+    _check_triangulation_engine()
     svgs = sorted(svg_dir.glob("*.svg"))
     dxfs = sorted(svg_dir.glob("*.dxf"))
     if svgs:
