@@ -126,6 +126,14 @@ msgstr ""
 "Hinweis: {n} Schichten haben keinen Platz für die Löcher – diese beim "
 "Zusammenbau ausgerichtet kleben."
 
+msgid ""
+"Note: the top layer is not drilled – the dowels end one layer below the top "
+"face in blind holes; align and glue the top layer by hand during assembly."
+msgstr ""
+"Hinweis: Die oberste Schicht ist nicht gebohrt – die Dübel enden eine Schicht "
+"unter der Deckfläche in Blindlöchern; die oberste Schicht beim Zusammenbau "
+"von Hand ausrichten und kleben."
+
 msgid "Registration holes: {n} segment(s), drilled in {d} of {m} layers."
 msgstr "Passlöcher: {n} Segment(e), in {d} von {m} Schichten gebohrt."
 

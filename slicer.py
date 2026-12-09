@@ -1625,6 +1625,10 @@ def plan_hole_segments(parts: list[Part], diameter: float,
     Layers that no segment covers stay un-drilled. When `covers` is given,
     hole positions are additionally restricted to the area covered by the
     neighbouring layer, so the dowel ends stay hidden in the glued model.
+    The top layer is never drilled: the dowels of the last segment end
+    one layer below the visible top face, in blind holes backed by the
+    top layer's material - the top layer itself is aligned by its
+    contour (and label) during assembly.
     Returns a list of (first_layer, last_layer, positions)."""
     if diameter <= 0 or not parts:
         return []
@@ -1653,12 +1657,26 @@ def plan_hole_segments(parts: list[Part], diameter: float,
             idx = idx + lead - 1
         return segments
 
+    def sink_top_end(plan: list[tuple[int, int,
+                                       list[tuple[float, float]]]]
+                     ) -> list[tuple[int, int, list[tuple[float, float]]]]:
+        """Trim the top layer off the last segment so the dowel ends sit
+        in blind holes one layer below the visible top face instead of
+        emerging on it."""
+        if plan and plan[-1][1] >= top_layer:
+            l0, l1, pos = plan[-1]
+            if l1 - 1 >= l0:
+                plan[-1] = (l0, l1 - 1, pos)
+            else:
+                plan.pop()
+        return plan
+
     if (all(_is_circular(p.polygon) for p in parts)
             and all(not p.polygon.interiors for p in parts)):
-        plan1 = build(1)
-        plan2 = build(2)
+        plan1 = sink_top_end(build(1))
+        plan2 = sink_top_end(build(2))
         return plan1 if len(plan1) <= len(plan2) else plan2
-    return build(2)
+    return sink_top_end(build(2))
 
 
 def registration_holes(count: int, diameter: float, parts: list[Part],
@@ -2162,12 +2180,22 @@ def main(argv=None):
                                 i=i, a=l0, b=l1, k=len(seg_positions),
                                 l=(l1 - l0 + 1) * thickness))
                 if drilled < len(parts):
-                    print(
-                        _("Note: {n} layers have no room for the holes – align and "
-                          "glue these by hand during assembly.").format(
-                              n=len(parts) - drilled),
-                        file=sys.stderr,
-                    )
+                    if parts[-1].layer not in holes_by_layer:
+                        print(
+                            _("Note: the top layer is not drilled – the dowels end "
+                              "one layer below the top face in blind holes; align "
+                              "and glue the top layer by hand during assembly."),
+                            file=sys.stderr,
+                        )
+                    n_roomless = len(parts) - drilled \
+                        - (1 if parts[-1].layer not in holes_by_layer else 0)
+                    if n_roomless > 0:
+                        print(
+                            _("Note: {n} layers have no room for the holes – align and "
+                              "glue these by hand during assembly.").format(
+                                  n=n_roomless),
+                            file=sys.stderr,
+                        )
 
     if args.layers:
         selected = set(parse_layers(args.layers))
