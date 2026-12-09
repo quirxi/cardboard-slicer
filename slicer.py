@@ -977,6 +977,56 @@ def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
     return polys, exact, approx
 
 
+def _ring_moments(coords) -> tuple[float, float, float, float, float, float]:
+    """Area moments (A, Sx, Sy, Sxx, Syy, Sxy) of one closed ring via the
+    shoelace-style integrals (Green's theorem)."""
+    pts = list(coords)
+    if pts[0] == pts[-1]:
+        pts = pts[:-1]
+    A = Sx = Sy = Sxx = Syy = Sxy = 0.0
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        cross = x1 * y2 - x2 * y1
+        A += cross
+        Sx += (x1 + x2) * cross
+        Sy += (y1 + y2) * cross
+        Sxx += (x1 * x1 + x1 * x2 + x2 * x2) * cross
+        Syy += (y1 * y1 + y1 * y2 + y2 * y2) * cross
+        Sxy += (2 * x1 * y1 + x1 * y2 + x2 * y1 + 2 * x2 * y2) * cross
+    return (A / 2.0, Sx / 6.0, Sy / 6.0,
+            Sxx / 12.0, Syy / 12.0, Sxy / 24.0)
+
+
+def _principal_axis_angle(polys: list[Polygon]) -> float:
+    """Angle (degrees, counter-clockwise from +x) of the footprint's principal
+    area axis. Unlike the minimum bounding box, this yields a natural-looking
+    orientation for shapes like teardrops, whose minimum-area box is diagonal."""
+    A = Sx = Sy = Sxx = Syy = Sxy = 0.0
+    for p in polys:
+        for g in getattr(p, "geoms", [p]):
+            if not isinstance(g, Polygon) or g.is_empty:
+                continue
+            parts = [(g.exterior, 1.0)]
+            parts += [(r, -1.0) for r in g.interiors]
+            for ring, sign in parts:
+                m = _ring_moments(ring.coords)
+                A += sign * m[0]
+                Sx += sign * m[1]
+                Sy += sign * m[2]
+                Sxx += sign * m[3]
+                Syy += sign * m[4]
+                Sxy += sign * m[5]
+    if A <= 1e-12:
+        return 0.0
+    cx, cy = Sx / A, Sy / A
+    sxx = Sxx / A - cx * cx
+    syy = Syy / A - cy * cy
+    sxy = Sxy / A - cx * cy
+    return 0.5 * math.degrees(math.atan2(2.0 * sxy, sxx - syy))
+
+
 def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
                             model_out: Path, hole_diameter: float):
     """Read every *.svg (or *.dxf) sheet in `svg_dir` (sheet or single-part
@@ -1072,19 +1122,12 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     mesh = trimesh.util.concatenate(pieces)
     # Canonical in-plane orientation: the absolute orientation is set by the
     # first layer's nesting rotation and is arbitrary – rotate the whole
-    # stack so the footprint bounding box is minimal. This makes the result
-    # directly comparable with the original model.
-    xy = mesh.vertices[:, :2].T
-    best_deg, best_area = 0.0, None
-    for deg in np.arange(0.0, 180.0, 0.5):
-        a = np.radians(deg)
-        pts = np.array([[np.cos(a), -np.sin(a)],
-                        [np.sin(a), np.cos(a)]]) @ xy
-        ext = pts.max(axis=1) - pts.min(axis=1)
-        area = float(ext[0] * ext[1])
-        if best_area is None or area < best_area:
-            best_deg, best_area = deg, area
-    a = np.radians(best_deg)
+    # stack so the footprint's principal (longest) area axis lies horizontal.
+    # This makes the result directly comparable with the original model; the
+    # previous minimum-bounding-box rule tilted e.g. teardrop shapes
+    # diagonally, because their diagonal bounding box has the least area.
+    deg = -_principal_axis_angle(polys)
+    a = np.radians(deg)
     mesh.apply_transform(np.array([
         [np.cos(a), -np.sin(a), 0.0, 0.0],
         [np.sin(a), np.cos(a), 0.0, 0.0],
@@ -1621,7 +1664,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", type=Path, default=None, metavar=_("FILE"),
                         help=_("Output file for --reconstruct; the extension "
                                "picks the format: stl, obj or ply "
-                               "(default: reconstructed.stl)"))
+                               "(default: <output-dir>/reconstructed.stl)"))
     parser.add_argument("--thickness", type=float, default=None, metavar=_("MM"),
                         help=_("Cardboard thickness / layer spacing in mm "
                                "(default: 2; in --reconstruct mode it is "
@@ -1715,9 +1758,13 @@ def main(argv=None):
         if args.input:
             raise SystemExit(
                 _("Give either an input mesh or --reconstruct, not both."))
+        if args.model:
+            model_out = args.model
+        else:
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            model_out = args.output_dir / "reconstructed.stl"
         reconstruct_from_sheets(args.reconstruct, args.thickness,
-                                args.model or Path("reconstructed.stl"),
-                                args.hole_diameter)
+                                model_out, args.hole_diameter)
         return
     if not args.input:
         raise SystemExit(
