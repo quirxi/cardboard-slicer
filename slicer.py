@@ -1664,7 +1664,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", type=Path, default=None, metavar=_("FILE"),
                         help=_("Output file for --reconstruct; the extension "
                                "picks the format: stl, obj or ply "
-                               "(default: reconstructed.stl)"))
+                               "(default: <output-dir>/reconstructed.stl)"))
     parser.add_argument("--thickness", type=float, default=None, metavar=_("MM"),
                         help=_("Cardboard thickness / layer spacing in mm "
                                "(default: 2; in --reconstruct mode it is "
@@ -1758,9 +1758,13 @@ def main(argv=None):
         if args.input:
             raise SystemExit(
                 _("Give either an input mesh or --reconstruct, not both."))
+        if args.model:
+            model_out = args.model
+        else:
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            model_out = args.output_dir / "reconstructed.stl"
         reconstruct_from_sheets(args.reconstruct, args.thickness,
-                                args.model or Path("reconstructed.stl"),
-                                args.hole_diameter)
+                                model_out, args.hole_diameter)
         return
     if not args.input:
         raise SystemExit(

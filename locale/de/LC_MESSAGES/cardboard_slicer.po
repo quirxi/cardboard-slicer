@@ -306,10 +306,10 @@ msgstr ""
 
 msgid ""
 "Output file for --reconstruct; the extension picks the format: stl, obj or "
-"ply (default: reconstructed.stl)"
+"ply (default: <output-dir>/reconstructed.stl)"
 msgstr ""
 "Ausgabedatei für --reconstruct; die Endung wählt das Format: stl, obj oder "
-"ply (Standard: reconstructed.stl)"
+"ply (Standard: <output-dir>/reconstructed.stl)"
 
 msgid "Give either an input mesh or --reconstruct, not both."
 msgstr "Gib entweder eine Eingabedatei oder --reconstruct an, nicht beides."
