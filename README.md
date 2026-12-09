@@ -24,6 +24,14 @@ pip install -r requirements.txt
 Then run `python slicer.py …` inside the activated environment. `pipx`-based
 setups or conda work as well – do **not** use `--break-system-packages`.
 
+`--reconstruct` needs a triangulation engine to extrude the contours into a
+3D model: `mapbox-earcut` (primary) or `manifold3d` (fallback); both are in
+`requirements.txt`.
+
+The `ezdxf` dependency is only needed for DXF output/input: if you only
+generate SVG sheets (or reconstruct from SVG files), the program runs
+without it and reports how to install it if a DXF feature is used.
+
 ## Usage
 
 ```bash

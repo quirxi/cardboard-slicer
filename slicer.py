@@ -23,7 +23,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import ezdxf
 import numpy as np
 import shapely
 import trimesh
@@ -589,10 +588,39 @@ def parse_layers(text: str) -> list[int]:
     return sorted(layers)
 
 
+def _check_triangulation_engine():
+    """trimesh needs one of the optional triangulation engines (mapbox_earcut,
+    manifold3d or triangle) to extrude polygons for --reconstruct. Fail fast
+    with a helpful message instead of warning once per layer."""
+    for mod in ("mapbox_earcut", "manifold3d", "triangle"):
+        try:
+            __import__(mod)
+            return
+        except ImportError:
+            continue
+    raise SystemExit(
+        _("--reconstruct needs a triangulation engine (mapbox_earcut, "
+          "manifold3d or triangle) – install one with: "
+          "pip install mapbox-earcut manifold3d"))
+
+
+def _import_ezdxf():
+    """Import ezdxf lazily – only DXF reading/writing needs it, so runs that
+    only produce SVG output (or reconstruct from SVG sheets) work without it."""
+    try:
+        import ezdxf
+    except ImportError:
+        raise SystemExit(
+            _("ezdxf is needed for DXF output/input – "
+              "install it with: pip install ezdxf"))
+    return ezdxf
+
+
 def export_single_part_dxf(part: Part, path: Path, label: bool, thickness: float,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF"):
     """Export one part as its own DXF, translated to the origin (y-up)."""
+    ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
@@ -727,6 +755,7 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None]]:
     Cut contours are closed LWPOLYLINEs on layer CUT, labels are TEXT
     entities on layer LABEL. Rings are grouped into parts by even-odd
     containment, so parts nested inside the hollow of another part work."""
+    ezdxf = _import_ezdxf()
     try:
         doc = ezdxf.readfile(path)
     except Exception as exc:
@@ -1004,6 +1033,7 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     export), stack the labelled parts at their labelled heights and write the
     reconstructed model to `model_out` (format chosen by the file extension).
     Without `thickness`, it is derived from the label z heights."""
+    _check_triangulation_engine()
     svgs = sorted(svg_dir.glob("*.svg"))
     dxfs = sorted(svg_dir.glob("*.dxf"))
     if svgs:
@@ -1499,6 +1529,7 @@ def label_placement(poly: Polygon, part: Part, thickness: float
 def export_dxf(sheet: Sheet, path: Path, thickness: float, label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF"):
     """Export one sheet as DXF (y-up, millimetre units)."""
+    ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
