@@ -29,9 +29,10 @@ import shapely
 import trimesh
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
+from shapely import make_valid
 
 __version__ = "1.4.0"
-from shapely.affinity import translate
+from shapely.affinity import rotate, translate
 from shapely.strtree import STRtree
 
 MM = 1.0
@@ -650,6 +651,450 @@ def export_single_part_svg(part: Part, path: Path, label: bool, thickness: float
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+_SVG_VIEWBOX_RE = re.compile(r'viewBox="0 0 ([\d.]+) ([\d.]+)"')
+_SVG_PATH_RE = re.compile(r'<path d="([^"]+)"')
+_SVG_TEXT_RE = re.compile(
+    r'<text x="([-.\d]+)" y="([-.\d]+)"[^>]*>([^<]+)</text>')
+_COORD_RE = re.compile(r'[ML]\s+(-?[\d.]+)\s+(-?[\d.]+)')
+_LABEL_RE = re.compile(r'^L?(\d+)(?:\s+z=(-?[\d.]+)mm)?')
+
+
+def _sanitize(poly: Polygon) -> Polygon:
+    """Repair a self-intersecting polygon (rings rounded to 2 decimals in
+    the SVG/DXF export can bow-tie) and drop degenerate interior rings
+    (zero-area slivers break the triangulation when extruding). Returns
+    the largest valid part."""
+    if not poly.is_valid:
+        fixed = make_valid(poly)
+        parts = [g for g in getattr(fixed, "geoms", [fixed])
+                 if g.geom_type == "Polygon"]
+        if parts:
+            poly = max(parts, key=lambda g: g.area)
+    rings = [r for r in poly.interiors
+             if len(r.coords) >= 4 and Polygon(r).area > 0.01]
+    if len(rings) != len(poly.interiors):
+        poly = Polygon(poly.exterior, rings)
+    return poly
+
+
+def _parse_cut_path(d: str, sheet_h: float) -> Polygon | None:
+    """Parse one exported CUT path (M/L/Z subpaths in y-down SVG space)
+    into a shapely polygon in model coordinates (y flipped back up).
+    The first subpath is the exterior, the rest are holes."""
+    rings = []
+    for sub in d.split("M"):
+        pts = [(float(x), sheet_h - float(y))
+               for x, y in _COORD_RE.findall(sub)]
+        if len(pts) >= 3:
+            if pts[0] == pts[-1]:
+                pts.pop()
+            rings.append(pts)
+    if not rings:
+        return None
+    return _sanitize(orient(Polygon(rings[0], rings[1:]), 1.0))
+
+
+def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None]]:
+    """Parse one exported SVG (sheet or single part) into (polygon, label)
+    pairs with polygons in model coordinates.
+
+    The label text ("L13 z=60.0mm", "L13" or "13") is assigned to the part
+    whose area contains the text anchor point; parts without a readable
+    label get None."""
+    text = path.read_text(encoding="utf-8")
+    vb = _SVG_VIEWBOX_RE.search(text)
+    if not vb:
+        raise SystemExit(
+            _("Could not parse {f} \u2013 no viewBox found.").format(f=path))
+    sheet_h = float(vb.group(2))
+    polys = [p for p in (_parse_cut_path(d, sheet_h)
+                         for d in _SVG_PATH_RE.findall(text))
+             if p is not None and not p.is_empty]
+    pairs = [(poly, None) for poly in polys]
+    for x_s, y_s, label in _SVG_TEXT_RE.findall(text):
+        mx, my = float(x_s), sheet_h - float(y_s)
+        pt = Point(mx, my)
+        for i, (poly, lab) in enumerate(pairs):
+            if lab is None and poly.covers(pt):
+                pairs[i] = (poly, label.strip())
+                break
+    return pairs
+
+
+def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None]]:
+    """Parse one exported DXF sheet into (polygon, label) pairs in model
+    coordinates (DXF is y-up like the model, so no flip is needed).
+    Cut contours are closed LWPOLYLINEs on layer CUT, labels are TEXT
+    entities on layer LABEL. Rings are grouped into parts by even-odd
+    containment, so parts nested inside the hollow of another part work."""
+    try:
+        doc = ezdxf.readfile(path)
+    except Exception as exc:
+        raise SystemExit(
+            _("Could not read {f}: {e}").format(f=path, e=exc))
+    msp = doc.modelspace()
+    rings: list[Polygon] = []
+    for e in msp.query("LWPOLYLINE"):
+        if e.dxf.layer != "CUT" or not e.closed:
+            continue
+        pts = list(e.get_points("xy"))
+        if len(pts) >= 3:
+            ring = Polygon(pts)
+            if not ring.is_empty:
+                rings.append(ring)
+    rings.sort(key=lambda r: -r.area)
+    parts: list[tuple[Polygon, list]] = []
+    for ring in rings:
+        containers = [ext for ext, _ in parts
+                      if ext.contains(ring.representative_point())]
+        if len(containers) % 2 == 0:
+            parts.append((ring, []))
+        else:
+            smallest = min(containers, key=lambda p: p.area)
+            for ext, holes in parts:
+                if ext is smallest:
+                    holes.append(ring.exterior)
+                    break
+    pairs = [(_sanitize(Polygon(ext.exterior, holes)), None)
+             for ext, holes in parts]
+    for e in msp.query("TEXT MTEXT"):
+        if e.dxf.layer != "LABEL":
+            continue
+        if e.dxftype() == "TEXT":
+            label = e.dxf.text
+            pos = e.dxf.get("align_point", None)
+            if pos is None or (abs(pos[0]) + abs(pos[1]) < 1e-9):
+                pos = e.dxf.insert
+        else:
+            label = e.text
+            pos = e.dxf.insert
+        pt = Point(pos[0], pos[1])
+        for i, (poly, lab) in enumerate(pairs):
+            if lab is None and poly.covers(pt):
+                pairs[i] = (poly, label.strip())
+                break
+    return pairs
+
+
+def _find_holes(poly: Polygon, hole_d: float) -> list[Point]:
+    """Centres of interior rings that match the dowel hole diameter
+    (within a 0.75 mm tolerance for kerf and rounding)."""
+    out = []
+    for ring in poly.interiors:
+        r = Polygon(ring)
+        if r.is_empty or r.area <= 0:
+            continue
+        d_eq = 2.0 * math.sqrt(r.area / math.pi)
+        if abs(d_eq - hole_d) <= 0.75:
+            out.append(r.centroid)
+    return out
+
+
+def _iou(cand: Polygon, ref: Polygon) -> float:
+    """Intersection-over-union of two polygons (0.0 on invalid geometry)."""
+    try:
+        inter = cand.intersection(ref).area
+        union = cand.area + ref.area - inter
+        return inter / union if union > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def _pair_angle(p1: Point, p2: Point) -> float:
+    """Direction of the vector p1 -> p2, folded into [0, 180) so a hole
+    pair (a, b) and (b, a) give the same value."""
+    return math.degrees(math.atan2(p2.y - p1.y, p2.x - p1.x)) % 180.0
+
+
+def _fold_angle(delta: float) -> float:
+    """Fold an angle difference into (-180, 180]."""
+    return (delta + 180.0) % 360.0 - 180.0
+
+
+def _restore_orientation(entries: list[tuple[int, float | None, Polygon]],
+                         hole_d: float) -> tuple[list[Polygon], int, int]:
+    """Undo the sheet nesting as far as the sheets allow.
+
+    Layers with two or more dowel holes are restored exactly: a hole pair
+    whose distance matches a hole pair of the previous layer fixes rotation
+    (folded into [0, 180) so the pair order does not matter) and translation.
+    Transition layers carry both hole sets and bridge the segments this way.
+
+    The folded pair angle leaves a 180 degree ambiguity. It is resolved by
+    contour overlap against the last few placed layers (a single reference
+    layer ties on near-symmetric contours). On an exact tie the branch with
+    the smaller jump of the centroid direction relative to the pair midpoint
+    wins: within a segment the centroid wanders continuously while the wrong
+    branch differs by exactly 180 degrees, so this stays deterministic even
+    where the contours are near-circular and the overlap cannot decide.
+
+    Layers without a matching hole pair are aligned approximately: rotation
+    chosen by best overlap with the previous layer (15 degree steps) and
+    translation by centroid. Returns (polys, exact_count, approx_count)."""
+    polys: list[Polygon] = []
+    exact = approx = 0
+    prev_poly: Polygon | None = None
+    prev_holes: list[Point] | None = None
+    memory: list[Polygon] = []  # last few placed layers for branch scoring
+    k_mem = 5
+
+    def _centroid_angle(cand: Polygon, mid: Point | None) -> float | None:
+        if mid is None:
+            return None
+        c = cand.centroid
+        if c.distance(mid) < 1e-6:
+            return None
+        return math.degrees(math.atan2(c.y - mid.y, c.x - mid.x))
+
+    for _layer, _z, poly in entries:
+        holes = _find_holes(poly, hole_d)
+        placed = False
+        if len(holes) >= 2:
+            pairs = sorted(
+                ((holes[i].distance(holes[j]), i, j)
+                 for i in range(len(holes)) for j in range(i + 1, len(holes))),
+                key=lambda t: -t[0])
+            candidates = []
+            if prev_holes:
+                # All previous pairs per distance – a transition layer carries
+                # two hole sets that can share the same pair distance, so the
+                # distance match alone is ambiguous and IoU decides below.
+                prev_pairs: dict[int, list[tuple[int, int]]] = {}
+                for i in range(len(prev_holes)):
+                    for j in range(i + 1, len(prev_holes)):
+                        d = round(prev_holes[i].distance(prev_holes[j]), 1)
+                        prev_pairs.setdefault(d, []).append((i, j))
+                for d, i, j in pairs:
+                    for m in prev_pairs.get(round(d, 1), ()):
+                        a, b = prev_holes[m[0]], prev_holes[m[1]]
+                        ang = (_pair_angle(a, b)
+                               - _pair_angle(holes[i], holes[j]))
+                        mid = Point((holes[i].x + holes[j].x) / 2.0,
+                                    (holes[i].y + holes[j].y) / 2.0)
+                        cand = rotate(poly, ang, origin=mid)
+                        cand = translate(cand,
+                                         xoff=(a.x + b.x) / 2.0 - mid.x,
+                                         yoff=(a.y + b.y) / 2.0 - mid.y)
+                        # The folded pair angle cannot distinguish the true
+                        # orientation from the one rotated by 180 degrees –
+                        # both variants are candidates and the overlap (with
+                        # the centroid-direction tie-break) decides.
+                        target = Point((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+                        candidates.append((cand, target))
+                        candidates.append((rotate(cand, 180.0, origin=target),
+                                           target))
+            if candidates:
+                # Several hole pairs may match by distance (transition layers
+                # carry two hole sets); the correct pair is the one that puts
+                # the layer on top of the previous ones. Overlap against the
+                # last k placed layers avoids a 180 degree branch flip on
+                # near-symmetric contours, where one reference layer ties.
+                refs = memory[-k_mem:] if memory else [prev_poly]
+                scores = [sum(_iou(cand, r) for r in refs) for cand, _m
+                          in candidates]
+                best = max(scores)
+                tied = [cand for cand, s in zip(candidates, scores)
+                        if s >= best - 1e-6 * len(refs)]
+                if len(tied) == 1:
+                    poly, _mid = tied[0]
+                else:
+                    # Exact overlap tie (near-circular contours): the wrong
+                    # branch differs by exactly 180 degrees in the centroid
+                    # direction around the pair midpoint, while the true
+                    # centroid wanders only gradually between layers.
+                    def _jump(cand_mid):
+                        cand, mid = cand_mid
+                        cur = _centroid_angle(cand, mid)
+                        ref = _centroid_angle(prev_poly, mid)
+                        if cur is None or ref is None:
+                            return None
+                        return abs(_fold_angle(cur - ref))
+                    jumps = [(_jump(cm), cm) for cm in tied]
+                    defined = [j for j in jumps if j[0] is not None]
+                    poly, _mid = (min(defined, key=lambda t: t[0])[1]
+                                  if defined else tied[0])
+            else:
+                # First hole pair of the stack: define the reference frame
+                # (pair direction horizontal, pair midpoint at the origin).
+                d, i, j = pairs[0]
+                ang = -_pair_angle(holes[i], holes[j])
+                mid = Point((holes[i].x + holes[j].x) / 2.0,
+                            (holes[i].y + holes[j].y) / 2.0)
+                poly = rotate(poly, ang, origin=mid)
+                poly = translate(poly, xoff=-mid.x, yoff=-mid.y)
+            exact += 1
+        else:
+            c = poly.centroid
+            if prev_poly is None:
+                poly = translate(poly, xoff=-c.x, yoff=-c.y)
+            else:
+                pc = prev_poly.centroid
+                best = None
+                best_iou = -1.0
+                for step in range(0, 360, 15):
+                    cand = translate(rotate(poly, step, origin=c),
+                                     xoff=pc.x - c.x, yoff=pc.y - c.y)
+                    iou = _iou(cand, prev_poly)
+                    if iou > best_iou + 1e-9:
+                        best_iou, best = iou, cand
+                poly = best
+            approx += 1
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        polys.append(poly)
+        prev_poly = poly
+        prev_holes = _find_holes(poly, hole_d)
+        memory.append(poly)
+    return polys, exact, approx
+
+
+def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
+                            model_out: Path, hole_diameter: float):
+    """Read every *.svg (or *.dxf) sheet in `svg_dir` (sheet or single-part
+    export), stack the labelled parts at their labelled heights and write the
+    reconstructed model to `model_out` (format chosen by the file extension).
+    Without `thickness`, it is derived from the label z heights."""
+    svgs = sorted(svg_dir.glob("*.svg"))
+    dxfs = sorted(svg_dir.glob("*.dxf"))
+    if svgs:
+        paths = svgs
+        parse = parse_sheet_svg
+        if dxfs:
+            print(_("Note: {n} DXF file(s) ignored \u2013 the SVG files are used.")
+                  .format(n=len(dxfs)), file=sys.stderr)
+    elif dxfs:
+        paths = dxfs
+        parse = parse_sheet_dxf
+    else:
+        raise SystemExit(
+            _("No SVG or DXF files found in {d}.").format(d=svg_dir))
+    entries: list[tuple[int, float | None, Polygon]] = []
+    unlabelled = 0
+    for p in paths:
+        for poly, label in parse(p):
+            m = _LABEL_RE.match(label) if label else None
+            if m is None:
+                unlabelled += 1
+                continue
+            z = float(m.group(2)) if m.group(2) is not None else None
+            entries.append((int(m.group(1)), z, poly))
+    if not entries:
+        raise SystemExit(
+            _("No labelled parts found in {d} \u2013 run the slicer with "
+              "labels enabled (default) so every part can be assigned to "
+              "its layer.").format(d=svg_dir))
+    entries.sort(key=lambda e: e[0])
+    dup = sorted(l for l, c in Counter(e[0] for e in entries).items() if c > 1)
+    if dup:
+        raise SystemExit(
+            _("Layer(s) {l} appear more than once in the SVG files \u2013 "
+              "cannot stack them.").format(l=", ".join(map(str, dup))))
+    if thickness is None:
+        zs = sorted({round(z, 3) for _l, z, _p in entries if z is not None})
+        diffs = [b - a for a, b in zip(zs, zs[1:])]
+        if not diffs:
+            raise SystemExit(
+                _("Cannot derive the cardboard thickness from the labels \u2013 "
+                  "pass --thickness explicitly."))
+        thickness = float(np.median(diffs))
+        print(_("Derived cardboard thickness {t:.2f} mm from the label heights.")
+              .format(t=thickness))
+    if thickness <= 0:
+        raise SystemExit(_("--thickness must be greater than 0."))
+    polys, exact, approx = _restore_orientation(entries, hole_diameter)
+    if exact == 0:
+        print(
+            _("No registration holes found \u2013 layer rotation is approximated "
+              "from neighbouring layers. Export with --holes for an exactly "
+              "aligned reconstruction."),
+            file=sys.stderr,
+        )
+    elif approx:
+        print(
+            _("Note: {n} layer(s) without a matching hole pair were aligned "
+              "approximately.").format(n=approx),
+            file=sys.stderr,
+        )
+    pieces = []
+    skipped = 0
+    for (layer, z, _p), poly in zip(entries, polys):
+        z_mid = z if z is not None else (layer - 0.5) * thickness
+        try:
+            part_mesh = trimesh.creation.extrude_polygon(poly, height=thickness)
+        except Exception as exc:
+            print(
+                _("WARNING: could not extrude layer {l}: {e}").format(
+                    l=layer, e=exc),
+                file=sys.stderr,
+            )
+            skipped += 1
+            continue
+        part_mesh.apply_translation([0, 0, z_mid - thickness / 2.0])
+        pieces.append(part_mesh)
+    if not pieces:
+        raise SystemExit(_("No layer could be extruded."))
+    ext = model_out.suffix.lower()
+    if ext not in (".stl", ".obj", ".ply"):
+        raise SystemExit(
+            _("Unsupported model format '{e}' \u2013 use stl, obj or ply.").format(
+                e=ext or model_out.name))
+    model_out.parent.mkdir(parents=True, exist_ok=True)
+    mesh = trimesh.util.concatenate(pieces)
+    # Canonical in-plane orientation: the absolute orientation is set by the
+    # first layer's nesting rotation and is arbitrary – rotate the whole
+    # stack so the footprint bounding box is minimal. This makes the result
+    # directly comparable with the original model.
+    xy = mesh.vertices[:, :2].T
+    best_deg, best_area = 0.0, None
+    for deg in np.arange(0.0, 180.0, 0.5):
+        a = np.radians(deg)
+        pts = np.array([[np.cos(a), -np.sin(a)],
+                        [np.sin(a), np.cos(a)]]) @ xy
+        ext = pts.max(axis=1) - pts.min(axis=1)
+        area = float(ext[0] * ext[1])
+        if best_area is None or area < best_area:
+            best_deg, best_area = deg, area
+    a = np.radians(best_deg)
+    mesh.apply_transform(np.array([
+        [np.cos(a), -np.sin(a), 0.0, 0.0],
+        [np.sin(a), np.cos(a), 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0]]))
+    mesh.export(model_out)
+    layers = [e[0] for e in entries]
+    missing = [l for l in range(min(layers), max(layers) + 1)
+               if l not in set(layers)]
+    print(_("Reconstructed {n} layers from {f} file(s).").format(
+        n=len(pieces), f=len(paths)))
+    if missing:
+        print(
+            _("Missing layers: {l}.").format(l=", ".join(map(str, missing))),
+            file=sys.stderr,
+        )
+    if unlabelled:
+        print(
+            _("Note: {n} part(s) had no readable label and were skipped.").format(
+                n=unlabelled),
+            file=sys.stderr,
+        )
+    if skipped:
+        print(
+            _("Note: {n} layer(s) could not be extruded and were skipped.").format(
+                n=skipped),
+            file=sys.stderr,
+        )
+    print(_("Model: {w:.1f} x {d:.1f} x {h:.1f} mm written to {f}").format(
+        w=mesh.bounds[1][0] - mesh.bounds[0][0],
+        d=mesh.bounds[1][1] - mesh.bounds[0][1],
+        h=mesh.bounds[1][2] - mesh.bounds[0][2],
+        f=model_out))
+    print(
+        _("Note: the contours are kerf-compensated \u2013 generate with "
+          "--kerf 0 for a 1:1 comparison with the original mesh."),
+        file=sys.stderr,
+    )
+
+
 def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     """Parse a manual --hole-position value: 'x,y' or 'x1,y1;x2,y2'."""
     positions = []
@@ -1136,9 +1581,20 @@ def build_parser() -> argparse.ArgumentParser:
         description=_("Slice a 3D model into lasercut layers for stacked "
                       "cardboard construction.")
     )
-    parser.add_argument("input", type=Path, help=_("Input file: STL, OBJ or PLY"))
-    parser.add_argument("--thickness", type=float, default=2.0, metavar=_("MM"),
-                        help=_("Cardboard thickness / layer spacing in mm (default: 2)"))
+    parser.add_argument("input", nargs="?", type=Path, default=None,
+                        help=_("Input file: STL, OBJ or PLY (not needed with "
+                               "--reconstruct)"))
+    parser.add_argument("--reconstruct", type=Path, default=None, metavar=_("DIR"),
+                        help=_("Rebuild a 3D model from the exported SVG files "
+                               "in DIR instead of slicing"))
+    parser.add_argument("--model", type=Path, default=None, metavar=_("FILE"),
+                        help=_("Output file for --reconstruct; the extension "
+                               "picks the format: stl, obj or ply "
+                               "(default: reconstructed.stl)"))
+    parser.add_argument("--thickness", type=float, default=None, metavar=_("MM"),
+                        help=_("Cardboard thickness / layer spacing in mm "
+                               "(default: 2; in --reconstruct mode it is "
+                               "derived from the label heights)"))
     parser.add_argument("--format", nargs="+", choices=["dxf", "svg"], default=["dxf", "svg"],
                         help=_("Output formats (default: dxf svg)"))
     parser.add_argument("--output-dir", type=Path, default=Path("out"), metavar=_("DIR"),
@@ -1172,7 +1628,9 @@ def build_parser() -> argparse.ArgumentParser:
                                "and positions are chosen automatically, "
                                "--hole-position overrides (default: off)"))
     parser.add_argument("--hole-diameter", type=float, default=4.0, metavar=_("MM"),
-                        help=_("Diameter of the registration holes in mm (default: 4)"))
+                        help=_("Diameter of the registration holes in mm "
+                               "(default: 4; also used to detect the dowel "
+                               "holes in --reconstruct mode)"))
     parser.add_argument("--hole-position", type=str, default=None, metavar=_("POS"),
                         help=_("Manual registration hole position(s) in model "
                                "coordinates as x,y; two positions separated by ';' "
@@ -1222,13 +1680,26 @@ def main(argv=None):
     setup_i18n(_detect_lang(argv))
     args = build_parser().parse_args(argv)
 
-    if args.thickness <= 0:
+    if args.reconstruct:
+        if args.input:
+            raise SystemExit(
+                _("Give either an input mesh or --reconstruct, not both."))
+        reconstruct_from_sheets(args.reconstruct, args.thickness,
+                                args.model or Path("reconstructed.stl"),
+                                args.hole_diameter)
+        return
+    if not args.input:
+        raise SystemExit(
+            _("Please provide an input mesh (STL/OBJ/PLY) or --reconstruct DIR."))
+
+    thickness = 2.0 if args.thickness is None else args.thickness
+    if thickness <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))
     if args.workers < 0:
         raise SystemExit(_("--workers only accepts values >= 0."))
 
     mesh = load_mesh(args.input, args.scale, args.height)
-    parts = slice_layers(mesh, args.thickness)
+    parts = slice_layers(mesh, thickness)
     if not parts:
         raise SystemExit(_("No cut contours produced – is the model extended along Z?"))
     parts = apply_kerf(parts, args.kerf)
@@ -1289,7 +1760,7 @@ def main(argv=None):
                     print(_("  segment {i}: layers {a}-{b} ({k} hole(s), dowel "
                             "length {l:.0f} mm)").format(
                                 i=i, a=l0, b=l1, k=len(seg_positions),
-                                l=(l1 - l0 + 1) * args.thickness))
+                                l=(l1 - l0 + 1) * thickness))
                 if drilled < len(parts):
                     print(
                         _("Note: {n} layers have no room for the holes – align and "
@@ -1325,11 +1796,11 @@ def main(argv=None):
             stem = args.output_dir / f"{rank:03d}"
             if "dxf" in args.format:
                 export_single_part_dxf(part, stem.with_suffix(".dxf"),
-                                       args.label, args.thickness,
+                                       args.label, thickness,
                                        cut_color, label_color)
             if "svg" in args.format:
                 export_single_part_svg(part, stem.with_suffix(".svg"),
-                                       args.label, args.thickness,
+                                       args.label, thickness,
                                        cut_color, label_color)
         print(_("Wrote files for {n} part(s) to {d}/").format(
             n=len(order), d=args.output_dir))
@@ -1356,11 +1827,11 @@ def main(argv=None):
     for sheet, tag in zip(sheets, tags):
         stem = tag if tag_counts[tag] == 1 else f"{tag}_{sheet.index:02d}"
         if "dxf" in args.format:
-            export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.thickness, args.label,
+            export_dxf(sheet, args.output_dir / f"{stem}.dxf", thickness, args.label,
                        cut_color, label_color)
         if "svg" in args.format:
             export_svg(sheet, args.output_dir / f"{stem}.svg", args.sheet_width,
-                       args.sheet_height, args.thickness, args.label,
+                       args.sheet_height, thickness, args.label,
                        cut_color, label_color)
         print(_("  {stem}: {n} part(s)").format(stem=stem, n=len(sheet.parts)))
     print(_("Done: output in {d}/").format(d=args.output_dir))
