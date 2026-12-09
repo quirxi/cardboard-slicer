@@ -67,7 +67,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
-| `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | `<output-dir>/reconstructed.stl` |
+| `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | next to the sheets (`<DIR>/reconstructed.stl`); `--output-dir` moves it to `<output-dir>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
 | `--hole-diameter` | Diameter of the registration holes in mm (also used to detect the dowel holes when reconstructing) | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
@@ -190,6 +190,18 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 
 The console prints the number of reconstructed layers, missing layers and the
 bounding box of the result.
+
+### Verify the reconstruction automatically
+
+`tests/check_reconstruction.py ORIGINAL RECONSTRUCTED --thickness T` aligns the
+reconstruction to the original mesh (rigid motion only - a mirrored
+reconstruction is rejected) and verifies that the surface deviation of
+area-weighted sample points stays within the layer staircase bound. It passes
+when the reconstruction differs from the original by nothing but the staircase
+(`--verbose` prints the distance percentiles). The GitHub Actions workflow
+`.github/workflows/reconstruct.yml` runs exactly this on every push and pull
+request for the models in `tests/`: slice (`--kerf 0 --holes`) →
+`--reconstruct` → check.
 
 ### Color convention for laser software
 

@@ -70,7 +70,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
-| `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | `<output-dir>/reconstructed.stl` |
+| `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | neben den Bögen (`<DIR>/reconstructed.stl`); `--output-dir` verschiebt sie nach `<output-dir>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm (dient auch zum Erkennen der Dowel-Löcher bei der Rekonstruktion) | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
@@ -200,6 +200,18 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
 
 Die Konsole gibt die Anzahl rekonstruierter Schichten, fehlende Schichten und
 die Bounding-Box des Ergebnisses aus.
+
+### Die Rekonstruktion automatisch überprüfen
+
+`tests/check_reconstruction.py ORIGINAL RECONSTRUIERT --thickness T` richtet
+die Rekonstruktion am Original-Mesh aus (nur starre Bewegung - eine gespiegelte
+Rekonstruktion wird abgelehnt) und prüft, dass die Oberflächenabweichung
+flächengewichteter Sample-Punkte innerhalb der Schichtstufen-Grenze bleibt.
+Es besteht, wenn sich die Rekonstruktion vom Original ausschließlich durch die
+Schichtstufen unterscheidet (`--verbose` gibt die Distanz-Perzentile aus). Die
+GitHub-Actions-Workflow `.github/workflows/reconstruct.yml` führt genau das bei
+ejedem Push und Pull Request für die Modelle in `tests/` aus: Slicen
+(`--kerf 0 --holes`) → `--reconstruct` → Check.
 
 ### Farbkonvention für Lasersoftware
 
