@@ -140,7 +140,10 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    Schichtbereich getragen; wo sich das Modell zu stark ändert (Überhänge,
    schmal werdende Spitze), beginnt das nächste Segment auf der letzten gebohrten
    Schicht des vorherigen – die **Übergangsschicht trägt beide Lochsätze**, damit
-   die neuen Dübel im unteren Stapel verankert sind. Die Konsole gibt jedes
+   die neuen Dübel im unteren Stapel verankert sind. Die Dübel treten nie auf
+   der sichtbaren Deckfläche aus: das letzte Segment endet eine Schicht unter
+   der obersten, seine Dübel liegen in Blindlöchern, die von der obersten
+   Schicht hinterlegt sind – sie wird von Hand ausgerichtet. Die Konsole gibt jedes
    Segment mit seiner Dübellänge (Segmenthöhe) aus. Schichten, die kein Segment
    abdeckt, werden gemeldet und müssen ausgerichtet geklebt werden.
    `--hole-position` überschreibt die automatische Platzierung mit fester
