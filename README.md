@@ -8,6 +8,10 @@ The layers are cut as **stacked solid shapes**: every disc is cut flat from
 cardboard and glued on top of the previous one until the complete object is
 built.
 
+With `--interlock` the model is instead cut into two families of flat plates
+that **weave together like flat-pack furniture** – no glue needed for the
+core structure (see [Interlock mode](#interlock-mode-slot-together-plates)).
+
 A German version of this document is available in [README-de.md](README-de.md).
 
 ## Installation
@@ -66,6 +70,11 @@ reconstructing](#verify-by-reconstructing)).
 | `--top-label` | Where the topmost layer's label goes: `underside` cuts the top layer mirrored so the label is engraved on the hidden underside (glue it label-down; both cardboard surfaces should look alike), `visible` keeps it readable after assembly, `none` omits it | `underside` |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
+| `--interlock` | Interlock mode: cut the model into two families of weaving plates instead of stacked layers (see [Interlock mode](#interlock-mode-slot-together-plates)); not combinable with `--holes`, `--hole-position`, `--layers`, `--reconstruct` or `--top-label` values other than `underside` | off |
+| `--interlock-angle` | Azimuth angle between the two plate families in degrees; 90 = classic cross | `90` |
+| `--interlock-tilt` | Tilt of each plate family out of the vertical, e.g. `10,-15` | `0,0` |
+| `--interlock-spacing` | Plane spacing per family in mm, e.g. `25` or `20,30` (two values = one per family) | `auto` |
+| `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | next to the sheets (`<DIR>/reconstructed.stl`); `--output-dir` moves it to `<output-dir>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
@@ -109,6 +118,12 @@ automation (one file per part per format, transparent SVG background):
 
 ```bash
 python3 slicer.py model.stl --thickness 5 --single-parts
+```
+
+Slot-together model from 4 mm cardboard, plate families at 60 degrees:
+
+```bash
+python3 slicer.py model.stl --thickness 4 --interlock --interlock-angle 60
 ```
 
 ## How it works
@@ -158,6 +173,38 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    position computed from the full model, so re-cut parts fit the same dowels);
    with `--single-parts` each part becomes its own numbered file without a
    sheet, ready for scripted laser workflows.
+
+## Interlock mode (slot-together plates)
+
+With `--interlock` the model is not sliced into horizontal layers but cut
+along **two families of parallel planes** (azimuth `--interlock-angle`
+between them, each family can lean out of the vertical with
+`--interlock-tilt`). Every plane produces a flat plate profile; where two
+plates of different families cross and both have material there, **both
+receive a through-slot** of width `thickness / sin(angle)` (wider for
+shallow angles, which is why angles below 15 degrees are rejected). The
+plates then slide together into a self-supporting weave – the classic
+slot-together system of dinosaur puzzles and flat-pack furniture.
+
+- **Plate tags replace layer labels**: every component is tagged `A01`,
+  `A02b`, `B03` … (family + plane number, letter suffix for several
+  components on one plane, e.g. the two walls of a hollow body). The tags
+  are the labels on the sheet and steer the assembly – unlike stacked mode
+  they stay visible on the finished model.
+- **Assembly**: cut all plates, then slide the B plates one by one into the
+  A plates; the order does not matter.
+- **Plane spacing**: `--interlock-spacing auto` derives an even spacing from
+  the model size that keeps the slots from merging; explicit values per
+  family (`25` or `20,30`) override it. `--interlock-adaptive` redistributes
+  the planes of both families along the surface curvature (blended towards
+  the uniform grid by `FACTOR`).
+- **Inherent crossing gap**: because both plates of a crossing carry a
+  full through-slot, a small t × t gap remains at every crossing – normal
+  for single-material slot-together constructions; dowels or glue close it
+  where it matters.
+- Un-cuttable debris (tiny slivers between merged slot bands) is dropped
+  automatically with a console note; every crossing is guaranteed to be
+  slotted in both plates.
 
 ### Verify by reconstructing
 
@@ -290,6 +337,7 @@ python3 tests/cone/make_test_models.py   # creates tests/cone/cone.stl/.obj/.ply
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # rebuilds the model from the sheets
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
+python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # audits an interlock export against a recomputed plan
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).

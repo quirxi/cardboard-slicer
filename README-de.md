@@ -8,6 +8,10 @@ Die Schichten werden als **gestapelte Vollformen** geschnitten: Jede Scheibe wir
 flach aus Karton ausgeschnitten und übereinander geklebt, bis das komplette Objekt
 entsteht.
 
+Mit `--interlock` wird das Modell stattdessen in zwei Familien flacher Platten
+zerlegt, die **wie IKEA-Möbel ineinander gesteckt** werden – ohne Kleben für die
+Grundstruktur (siehe [Interlock-Modus](#interlock-modus-steckplatten)).
+
 Die englische Original-Dokumentation findest du in [README.md](README.md).
 
 ## Installation
@@ -69,6 +73,11 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--top-label` | Wo das Label der obersten Schicht landet: `underside` schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (mit dem Label nach unten kleben; beide Kartonflächen sollten gleich aussehen), `visible` lässt es nach dem Zusammenbau lesbar, `none` lässt es weg | `underside` |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
+| `--interlock` | Interlock-Modus: zerlegt das Modell in zwei Familien ineinander gesteckter Platten statt in gestapelte Schichten (siehe [Interlock-Modus](#interlock-modus-steckplatten)); nicht kombinierbar mit `--holes`, `--hole-position`, `--layers`, `--reconstruct` und `--top-label`-Werten außer `underside` | aus |
+| `--interlock-angle` | Azimut-Winkel zwischen den beiden Plattenfamilien in Grad; 90 = klassisches Kreuz | `90` |
+| `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
+| `--interlock-spacing` | Ebenen-Abstand pro Familie in mm, z. B. `25` oder `20,30` (zwei Werte = eine pro Familie) | `auto` |
+| `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | neben den Bögen (`<DIR>/reconstructed.stl`); `--output-dir` verschiebt sie nach `<output-dir>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
@@ -112,6 +121,12 @@ Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
 
 ```bash
 python3 slicer.py modell.stl --thickness 5 --single-parts
+```
+
+Steckmodell aus 4-mm-Karton, Plattenfamilien unter 60 Grad:
+
+```bash
+python3 slicer.py modell.stl --thickness 4 --interlock --interlock-angle 60
 ```
 
 ## Funktionsweise
@@ -166,6 +181,39 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    Teile auf dieselben Dowels passen); mit `--single-parts` wird jedes Teil als
    eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
    Laser-Workflows.
+
+## Interlock-Modus (Steckplatten)
+
+Mit `--interlock` wird das Modell nicht in horizontale Schichten geschnitten,
+sondern entlang **zweier Familien paralleler Ebenen** (Azimut
+`--interlock-angle` dazwischen, jede Familie kann mit `--interlock-tilt` aus
+der Vertikalen gekippt werden). Jede Ebene liefert ein flaches Plattenprofil;
+wo sich zwei Platten verschiedener Familien kreuzen und beide dort Material
+haben, bekommen **beide eine Durchgangsnut** der Breite `Dicke / sin(Winkel)`
+(flachen Winkeln => breitere Nuten, deshalb werden Winkel unter 15 Grad
+abgelehnt). Die Platten werden dann zu einem selbsttragenden Geflecht
+zusammengeschoben – das klassische Stecksystem von Dino-Puzzles und
+Flatpack-Möbeln.
+
+- **Platten-Tags statt Schicht-Labels**: Jede Komponente erhält einen Tag
+  `A01`, `A02b`, `B03` … (Familie + Ebenennummer, Buchstaben-Suffix für
+  mehrere Komponenten auf einer Ebene, z. B. die beiden Wände eines Hohlkörpers).
+  Die Tags sind die Labels auf dem Bogen und steuern die Montage – anders als
+  im Stapel-Modus bleiben sie am fertigen Modell sichtbar.
+- **Montage**: Alle Platten schneiden, dann die B-Platten einzeln in die
+  A-Platten schieben; die Reihenfolge spielt keine Rolle.
+- **Ebenen-Abstand**: `--interlock-spacing auto` leitet einen gleichmäßigen
+  Abstand aus der Modellgröße ab, damit Nuten sich nicht verschmelzen;
+  explizite Werte pro Familie (`25` oder `20,30`) überschreiben das.
+  `--interlock-adaptive` verteilt die Ebenen beider Familien entlang der
+  Oberflächenkrümmung neu (mit `FAKTOR` zum uniformen Raster hin gemischt).
+- **Inhärente Kreuzungslücke**: Weil beide Platten einer Kreuzung eine volle
+  Durchgangsnut tragen, bleibt an jeder Kreuzung eine kleine t × t Lücke –
+  bei Steckkonstruktionen aus einem einzigen Material normal; wo nötig
+  schließen Dübel oder Leim sie.
+- Nicht schneidbare Reste (winzige Splitter zwischen verschmolzenen Nutbändern)
+  werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
+  garantiert in beiden Platten genutet.
 
 ### Rekonstruktion als Prüfung
 
@@ -303,6 +351,7 @@ python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # baut das Modell aus den Bögen wieder auf
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
+python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).

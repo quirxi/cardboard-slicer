@@ -79,6 +79,9 @@ class Part:
     # True for the top layer in --top-label underside mode: the part is cut
     # mirrored so the label lands on the underside (marked with " u").
     mirrored: bool = False
+    # Identification tag in the sheet file names (interlock mode: plate
+    # tags like "A01"; None in stacked mode - the layer number is used).
+    tag: str | None = None
 
 
 @dataclass
@@ -184,7 +187,8 @@ def apply_kerf(parts: list[Part], kerf: float) -> list[Part]:
     for part in parts:
         grown = part.polygon.buffer(kerf / 2.0, join_style=2)
         if isinstance(grown, Polygon) and not grown.is_empty:
-            out.append(Part(part.layer, part.z, orient(grown, 1.0)))
+            out.append(Part(part.layer, part.z, orient(grown, 1.0),
+                            tag=part.tag))
         else:
             out.append(part)
     return out
@@ -380,7 +384,8 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         # poly may be a rotated variant - store it (with the rotation angle)
         # so exports use the same orientation the placement was computed for.
         shelf["sheet"].parts.append(Placed(
-            Part(part.layer, part.z, poly, part.label, part.mirrored),
+            Part(part.layer, part.z, poly, part.label, part.mirrored,
+                 part.tag),
             dx, dy, deg))
         register(shelf["idx"], poly, dx, dy)
         shelf["cursor_x"] += w + margin
@@ -500,7 +505,8 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 sheets[dst].parts.append(
                     Placed(Part(placed_item.part.layer, placed_item.part.z,
                                 poly, placed_item.part.label,
-                                placed_item.part.mirrored),
+                                placed_item.part.mirrored,
+                                placed_item.part.tag),
                            dx, dy, deg))
                 register(dst, poly, dx, dy)
                 bump(dst)
@@ -1851,7 +1857,9 @@ def _freest_spot(geom) -> tuple[float, float, float] | None:
 
 
 def plan_label(poly: Polygon, part: Part, cover,
-               warn_outside_cover: list) -> tuple[str, float, float, float] | None:
+               warn_outside_cover: list,
+               texts: list[str] | None = None) -> \
+        tuple[str, float, float, float] | None:
     """Plan the label of one part BEFORE nesting, in model coordinates.
 
     The label must disappear once the model is glued together, so the
@@ -1860,12 +1868,16 @@ def plan_label(poly: Polygon, part: Part, cover,
     e.g. a deliberately visible top label). The text sits at the top of the
     allowed area. Fallback chain: full text -> "L13" -> "13" -> freest spot
     of the allowed area -> whole contour (with a console hint). A label is
-    never omitted."""
-    texts = [
-        "L{layer:02d} z={z:.1f}mm".format(layer=part.layer, z=part.z),
-        "L{layer:02d}".format(layer=part.layer),
-        str(part.layer),
-    ]
+    never omitted.
+
+    `texts` overrides the default stacked-mode label texts (used by the
+    interlock mode, whose plates are identified by tags like "A01")."""
+    if texts is None:
+        texts = [
+            "L{layer:02d} z={z:.1f}mm".format(layer=part.layer, z=part.z),
+            "L{layer:02d}".format(layer=part.layer),
+            str(part.layer),
+        ]
     allowed = None
     if cover is not None:
         allowed = poly.intersection(cover)
@@ -2121,6 +2133,29 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Manual registration hole position(s) in model "
                                "coordinates as x,y; two positions separated by ';' "
                                "(overrides the automatic placement)"))
+    parser.add_argument("--interlock", action="store_true",
+                        help=_("Build a slot-together model from two families "
+                               "of (usually vertical) plates that weave "
+                               "together, instead of horizontal stacked "
+                               "layers"))
+    parser.add_argument("--interlock-angle", type=float, default=90.0,
+                        metavar=_("DEG"),
+                        help=_("Azimuth angle between the two plate families "
+                               "in degrees (default: 90 = classic cross)"))
+    parser.add_argument("--interlock-tilt", type=str, default="0,0",
+                        metavar=_("DEG,DEG"),
+                        help=_("Tilt of each plate family out of the vertical, "
+                               "e.g. '10,-15' (default: 0,0)"))
+    parser.add_argument("--interlock-spacing", type=str, default="auto",
+                        metavar=_("MM[,MM]|auto"),
+                        help=_("Plane spacing per family in mm, e.g. '25' or "
+                               "'20,30' (default: auto from the model size)"))
+    parser.add_argument("--interlock-adaptive", nargs="?", const=1.0,
+                        default=None, type=float, metavar=_("FACTOR"),
+                        help=_("Adaptive plane spacing in auto mode: planes "
+                               "follow the surface curvature; FACTOR 0..1 "
+                               "blends towards the uniform grid (default "
+                               "factor: 1)"))
     parser.add_argument("--cut-color", type=str, default="#FF0000", metavar=_("COLOR"),
                         help=_("Color of the cut contours (#RRGGBB or a name like "
                                "red/blue, default: red)"))
@@ -2167,6 +2202,9 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
 
     if args.reconstruct:
+        if args.interlock:
+            raise SystemExit(
+                _("--reconstruct cannot be combined with --interlock."))
         if args.input:
             raise SystemExit(
                 _("Give either an input mesh or --reconstruct, not both."))
@@ -2181,6 +2219,13 @@ def main(argv=None):
             model_out = args.reconstruct / "reconstructed.stl"
         reconstruct_from_sheets(args.reconstruct, args.thickness,
                                 model_out, args.hole_diameter)
+        return
+    if args.interlock:
+        # Imported lazily: the interlock module shares this file's
+        # infrastructure, and importing it here (instead of at the top)
+        # keeps the stacked-mode startup free of the extra module.
+        import interlock
+        interlock.run(args)
         return
     if not args.input:
         raise SystemExit(
@@ -2210,7 +2255,8 @@ def main(argv=None):
                     file=sys.stderr,
                 )
             else:
-                parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes))
+                parts = [Part(p.layer, p.z, subtract_holes(p.polygon, holes),
+                              tag=p.tag)
                          for p in parts]
                 print(_("Registration holes placed in {n} of {m} layers.").format(
                     n=hole_parts, m=len(parts)))
@@ -2245,7 +2291,8 @@ def main(argv=None):
                                       for x, y in seg_positions]
                         if all(p.polygon.covers(h) for h in hole_polys):
                             p = Part(p.layer, p.z,
-                                     subtract_holes(p.polygon, hole_polys))
+                                     subtract_holes(p.polygon, hole_polys),
+                                     tag=p.tag)
                             drilled += 1
                     drilled_parts.append(p)
                 parts = drilled_parts
