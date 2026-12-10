@@ -84,7 +84,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
 | `--interlock-spacing` | Ebenen-Abstand pro Familie in mm, z. B. `25` oder `20,30` (zwei Werte = eine pro Familie) | `auto` |
 | `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
-| `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
+| `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm (dient auch zum Erkennen der Dowel-Löcher bei der Rekonstruktion) | `4.0` |
@@ -202,11 +202,13 @@ sondern entlang **zweier Familien paralleler Ebenen** (Azimut
 `--interlock-angle` dazwischen, jede Familie kann mit `--interlock-tilt` aus
 der Vertikalen gekippt werden). Jede Ebene liefert ein flaches Plattenprofil;
 wo sich zwei Platten verschiedener Familien kreuzen und beide dort Material
-haben, bekommen **beide eine Durchgangsnut** der Breite `Dicke / sin(Winkel)`
-(flachen Winkeln => breitere Nuten, deshalb werden Winkel unter 15 Grad
-abgelehnt). Die Platten werden dann zu einem selbsttragenden Geflecht
-zusammengeschoben – das klassische Stecksystem von Dino-Puzzles und
-Flatpack-Möbeln.
+haben, bekommen **beide eine Durchgangsnut**. Bei einem rechten Kreuzungswinkel
+ist die Nut genau `Dicke` breit; bei schrägen Kreuzungen schert der Fußabdruck
+der Geg platte durch die Platte, deshalb ist die Öffnung breiter
+(`Dicke · (1 + |cos α|) / sin α`, quer über die Materialdicke gemessen) –
+deshalb werden Winkel unter 15 Grad abgelehnt. Die Platten werden dann zu
+einem selbsttragenden Geflecht zusammengeschoben – das klassische Stecksystem
+von Dino-Puzzles und Flatpack-Möbeln.
 
 Wie eine Kreuzung hält, von beiden Richtungen gesehen (jede Platte steht
 kantig in der Durchgangsnut der anderen Platte):
@@ -243,6 +245,39 @@ Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
 - Nicht schneidbare Reste (winzige Splitter zwischen verschmolzenen Nutbändern)
   werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
   garantiert in beiden Platten genutet.
+
+### Interlock-Bögen rekonstruieren
+
+`--reconstruct DIR` funktioniert auch mit Interlock-Exporten – das Werkzeug
+erkennt die Interlock-Metadaten in den Dateien automatisch und baut das Modell
+in seinem **Original-Koordinatensystem** wieder auf (keine Neu-Ausrichtung
+nötig):
+
+```bash
+python3 slicer.py modell.stl --thickness 4 --interlock
+python3 slicer.py --reconstruct out --model check.stl
+```
+
+- Die Dateien tragen alles, was die Rekonstruktion braucht: einen globalen Plan
+  (Materialdicke, Familien-Winkel und Kippungen, Modell-Mittelpunkt) plus einen
+  Eintrag pro Platte mit Familie, Ebenen-Offset und exakter Bogen-Platzierung.
+  Weder Eingabe-Mesh noch CLI-Parameter sind nötig – die Dateien allein sind die
+  einzige Quelle. `--thickness` überschreibt weiterhin den gespeicherten Wert
+  (ein Hinweis nennt beide).
+- Jede Platte wird zurück auf ihre Ebene transformiert und extrudiert; die
+  boolesche Vereinigung aller Platten ergibt ein wasserdichtes Mesh. Die
+  Kreuzungsnuten lassen kleine Lücken, wo sich die Platten kreuzen – das
+  rekonstruierte Volumen ist deshalb etwas kleiner als das Original (gewollt,
+  kein Fehler).
+- Funktioniert gleichermaßen mit SVG- und DXF-Dateien sowie mit
+  `--single-parts`-Exporten.
+
+`tests/check_interlock_reconstruction.py MODELL` prüft den Round-Trip
+end-to-end: Es rechnet den Interlock-Plan unabhängig neu, baut daraus das
+erwartete Modell und prüft, dass die Rekonstruktion wasserdicht ist, dessen
+Volumen entspricht und im Original-Bounds bleibt. Der GitHub-Actions-Workflow
+`.github/workflows/interlock-reconstruct.yml` führt das für alle `tests/`-
+Modelle, schräge Winkel, kerf, DXF und Einzelteile aus.
 
 ### Rekonstruktion als Prüfung
 
@@ -382,6 +417,7 @@ python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den Bögen wieder auf
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
+python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # Round-Trip: Interlock-Export -> --reconstruct -> Geometrieprüfung
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).

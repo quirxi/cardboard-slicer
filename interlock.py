@@ -13,9 +13,12 @@ The plane families are fully parameterised by their plane normals:
 classic cross) and `--interlock-tilt` leans each family out of the
 vertical. Whatever the parameters, only the dihedral angle between two
 crossing plates matters for the joint: the intersection of two planes is
-always a straight line, so a slot is always a straight band of width
-t / sin(dihedral) in each plate. Both plates get through-slots, so the
-plates complement each other in the weave (the classic cross-lap joint).
+always a straight line, so a slot is always a straight band - of width
+t / sin(dihedral) at a right-angle crossing, and wider for oblique
+crossings because the mating plate's footprint shears through the plate
+(see the slot-width comment in build_plan). Both plates get
+through-slots, so the plates complement each other in the weave (the
+classic cross-lap joint).
 
 Shared infrastructure (mesh loading, nesting, SVG/DXF export, colours)
 comes from slicer; only the names imported below are shared and every
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import dataclasses
 import gettext
+import json
 import math
 import os
 import re
@@ -33,6 +37,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.validation import make_valid
@@ -326,9 +331,13 @@ def _crossing_line(fa: Family, sa: float,
     if abs(denom) < 1e-9:
         return None
     na, nb = fa.normal, fb.normal
+    # Solve {p.na = centre.na + sa, p.nb = centre.nb + sb} by ansatz
+    # p0 = alpha na + beta nb (the component along the line is free):
+    # alpha + d12 beta = a and d12 alpha + beta = b give
+    # alpha = (a - d12 b) / denom, beta = (b - d12 a) / denom.
     a = float(fa.centre @ na) + sa
     b = float(fb.centre @ nb) + sb
-    p0 = (a * (nb - d12 * na) + b * (na - d12 * nb)) / denom
+    p0 = ((a - d12 * b) * na + (b - d12 * a) * nb) / denom
     line3 = np.cross(na, nb)
     norm = np.linalg.norm(line3)
     if norm < 1e-12:
@@ -336,63 +345,80 @@ def _crossing_line(fa: Family, sa: float,
     return p0, line3 / norm
 
 
-def _crossing_slots(fa: Family, sa: float, poly_b: Polygon,
-                    fb: Family, sb: float, slot_width: float) -> list[Polygon]:
-    """Slot bands to cut into plate A where plate B's material crosses.
+def _slot_band_width(thickness: float, dihedral_deg: float) -> float:
+    """Width of ONE slot band (one slice through the material).
 
-    The two planes intersect in a straight line. In plate A's frame the
-    slot is a band of `slot_width` around that line, limited to the parts
-    of the line where B actually has material. B's coverage is evaluated
-    in B's own plane frame (where B's polygon is flat) - mapping B's whole
-    polygon into A's frame would collapse it to a line, because the two
-    planes are (nearly) perpendicular. The intersection line itself lies
-    exactly in both planes, so clipping it in B's frame and mapping the
-    clipped segments into A's frame is geometrically exact.
-    Returns the slot polygons - possibly several, e.g. where the line
-    enters and leaves a non-convex plate more than once."""
-    crossing = _crossing_line(fa, sa, fb, sb)
-    if crossing is None:
-        return []  # parallel planes never cross
-    p0, line3 = crossing
-    # Where does the line cross B's material? Clip in B's frame, where B's
-    # polygon is a flat 2D shape.
-    segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
-    if not segments:
-        return []
-    # The line direction in A's 2D frame (unit length - line3 is unit and
-    # lies fully in A's plane, so the projection preserves its length).
-    dir_2d = np.array([line3 @ fa.u, line3 @ fa.v])
-    dir_norm = np.linalg.norm(dir_2d)
-    if dir_norm < 1e-12:
-        return []
-    dir_2d /= dir_norm
+    The mating plate crosses the plate plane at the dihedral angle, so
+    its footprint inside a single slice of the plate is a band of width
+    t / sin(dihedral). At 90 degrees this is exactly the material
+    thickness."""
+    return thickness / math.sin(math.radians(dihedral_deg)) + SLOT_CLEARANCE
+
+
+def _crossing_slots(fa: Family, sa: float, poly_b: Polygon,
+                    fb: Family, sb: float, band_width: float,
+                    thickness: float) -> list[Polygon]:
+    """Slot polygons to cut into plate A where plate B's material crosses.
+
+    The opening must let B's oblique plate pass through A's full
+    thickness. B's footprint inside A shears with the depth: at material
+    depth zeta along A's normal the band centre sits on the intersection
+    line of A's plane at offset sa + zeta with B's MID-plane, and its
+    centre shifts by -zeta * cos(d) / sin(d). The exact opening is
+    therefore the union of parallel bands over zeta in [-t/2, t/2] -
+    three sample depths (bottom, middle, top) cover it, because every
+    quantity involved is linear in zeta, so the intermediate bands lie
+    inside the union of the extreme ones. Clipping each band's centre
+    line against B's polygon in B's own frame (where B is flat) is
+    geometrically exact and handles the sheared end caps automatically.
+    Returns the slot polygons - possibly several per depth, e.g. where a
+    line enters and leaves a non-convex plate more than once."""
     slots: list[Polygon] = []
-    for start3, end3 in segments:
-        # Segment endpoints back into A's 2D frame; the flat-capped buffer
-        # around the segment is the slot band (ends exactly where B's
-        # material ends). The band is later trimmed to A's profile by the
-        # difference in _finish_plate, so any overshoot beyond A is fine.
-        start2 = fa.to_plane_2d(start3[None, :], sa)[0]
-        end2 = fa.to_plane_2d(end3[None, :], sa)[0]
-        # Extend both ends by the overshoot so a slot whose end coincides
-        # with the plate edge cuts through cleanly instead of pinching
-        # (see SLOT_END_OVERSHOOT).
-        seg_dir = end2 - start2
-        seg_len = float(np.linalg.norm(seg_dir))
-        if seg_len < 1e-9:
+    for zeta in (-thickness / 2.0, 0.0, thickness / 2.0):
+        crossing = _crossing_line(fa, sa + zeta, fb, sb)
+        if crossing is None:
+            return []  # parallel planes never cross
+        p0, line3 = crossing
+        # Where does the line cross B's material? Clip in B's frame, where
+        # B's polygon is a flat 2D shape.
+        segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
+        if not segments:
             continue
-        seg_dir /= seg_len
-        start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
-        end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
-        if float(np.linalg.norm(end2 - start2)) < 1e-9:
+        # The line direction in A's 2D frame (unit length - line3 is unit
+        # and lies fully in A's plane, so the projection preserves its
+        # length).
+        dir_2d = np.array([line3 @ fa.u, line3 @ fa.v])
+        dir_norm = np.linalg.norm(dir_2d)
+        if dir_norm < 1e-12:
             continue
-        band = LineString([start2, end2]).buffer(
-            slot_width / 2.0, cap_style=2, join_style=2)
-        if band.is_empty:
-            continue
-        geoms = band.geoms if hasattr(band, "geoms") else [band]
-        slots.extend(g for g in geoms
-                     if isinstance(g, Polygon) and g.area > 1e-9)
+        dir_2d /= dir_norm
+        for start3, end3 in segments:
+            # Segment endpoints back into A's 2D frame; the flat-capped
+            # buffer around the segment is the slot band (ends exactly
+            # where B's material ends). The band is later trimmed to A's
+            # profile by the difference in _finish_plate, so any overshoot
+            # beyond A is fine.
+            start2 = fa.to_plane_2d(start3[None, :], sa)[0]
+            end2 = fa.to_plane_2d(end3[None, :], sa)[0]
+            # Extend both ends by the overshoot so a slot whose end
+            # coincides with the plate edge cuts through cleanly instead
+            # of pinching (see SLOT_END_OVERSHOOT).
+            seg_dir = end2 - start2
+            seg_len = float(np.linalg.norm(seg_dir))
+            if seg_len < 1e-9:
+                continue
+            seg_dir /= seg_len
+            start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
+            end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
+            if float(np.linalg.norm(end2 - start2)) < 1e-9:
+                continue
+            band = LineString([start2, end2]).buffer(
+                band_width / 2.0, cap_style=2, join_style=2)
+            if band.is_empty:
+                continue
+            geoms = band.geoms if hasattr(band, "geoms") else [band]
+            slots.extend(g for g in geoms
+                         if isinstance(g, Polygon) and g.area > 1e-9)
     return slots
 
 
@@ -485,7 +511,9 @@ class PlatePlan:
 class InterlockPlan:
     """Complete interlock plan for one mesh: both plate families, the
     dihedral angle between them, the resulting slot width and every
-    planned plate."""
+    planned plate. `centre` is the bounds centre of the input mesh -
+    the anchor point of every family frame and part of the reconstruction
+    metadata written to the sheets."""
 
     family_a: Family
     family_b: Family
@@ -493,6 +521,7 @@ class InterlockPlan:
     slot_width: float
     spacing_desc: str
     plates: list[PlatePlan]
+    centre: np.ndarray
 
 
 def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
@@ -517,8 +546,21 @@ def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
             _("The effective angle between the plate families is "
               "{a:.1f} degrees - the slots would be {w:.1f} mm wide for "
               "{t:g} mm material. Increase --interlock-angle or reduce "
-              "the tilts.").format(a=dihedral, w=t / sin_d, t=t))
-    slot_width = t / sin_d + SLOT_CLEARANCE
+              "the tilts.").format(a=dihedral,
+                                    w=t * (1 + abs(math.cos(
+                                        math.radians(dihedral)))) / sin_d,
+                                    t=t))
+    # Slot geometry: each individual band through the material is
+    # t / sin(dihedral) wide, but the mating plate's footprint SHEARS
+    # through the plate at oblique angles, so the full opening - the
+    # union of the bands over the material depth - is wider:
+    # t * (1 + |cos d|) / sin(d) (exactly t at a 90-degree crossing).
+    # _crossing_slots builds that opening as the union of three sampled
+    # bands; `slot_width` below is the effective opening width, used for
+    # the spacing guards and the summary output.
+    band_width = _slot_band_width(t, dihedral)
+    slot_width = (t * (1.0 + abs(math.cos(math.radians(dihedral)))) / sin_d
+                  + SLOT_CLEARANCE)
     min_gap = slot_width + MIN_GAP_MARGIN
 
     # ---- plane spacing (explicit, auto or adaptive) ------------------------
@@ -582,10 +624,10 @@ def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
         slots: list[Polygon] = []
         for fam_other, s_other, profile_other in others:
             slots.extend(_crossing_slots(fam_self, s_self, profile_other,
-                                         fam_other, s_other, slot_width))
+                                         fam_other, s_other, band_width, t))
         plates.append(PlatePlan(fam_self, s_self, profile, slots))
     return InterlockPlan(family_a, family_b, dihedral, slot_width,
-                         spacing_desc, plates)
+                         spacing_desc, plates, centre)
 
 
 def finish_plates(plan: InterlockPlan, kerf: float) -> list[Part]:
@@ -634,7 +676,8 @@ def finish_plates(plan: InterlockPlan, kerf: float) -> list[Part]:
             parts.append(Part(layer=plane_number[fam.name], z=0.0,
                               polygon=poly,
                               tag=f"{fam.name}{plane_number[fam.name]:02d}"
-                                  f"{suffix}"))
+                                  f"{suffix}",
+                              cs_family=fam.name, cs_offset=s))
     if dropped:
         print(_("Note: {n} uncuttable component(s) below {a:g} mm^2 were "
                 "dropped.").format(n=dropped, a=MIN_COMPONENT_AREA),
@@ -645,6 +688,181 @@ def finish_plates(plan: InterlockPlan, kerf: float) -> list[Part]:
 # ---------------------------------------------------------------------------
 # Main entry
 # ---------------------------------------------------------------------------
+
+def reconstruct_run(args, model_out: Path, meta: dict) -> None:
+    """Rebuild the 3D model from interlock sheets (called from slicer.main
+    when --reconstruct finds interlock metadata in the sheet directory).
+
+    Every plate carries its reconstruction metadata on the sheet (data-cs
+    attribute / DXF XDATA): tag, family, plane offset and the exact sheet
+    placement. The global plan (mode, thickness, angle, tilts, centre)
+    comes from `meta` - the sheet metadata read by slicer._read_sheet_meta.
+    All parameters are taken from the metadata; the sheets alone are the
+    single source of truth, so no mesh and no CLI overrides are needed.
+
+    The model is rebuilt in the ORIGINAL mesh frame: the family normals
+    are reconstructed from the same deterministic rule build_plan used
+    (azimuth 0 for family A, --interlock-angle for family B, bounds centre
+    as anchor), so no canonical re-orientation is applied."""
+    # This entry point is reached from slicer.main() without passing
+    # through run(), so install the translator here as well.
+    _setup_lang(args.lang)
+    slicer._check_triangulation_engine()
+
+    # ---- read the sheets (SVG preferred, like the stacked reconstruction) ---
+    svgs = sorted(args.reconstruct.glob("*.svg"))
+    dxfs = sorted(args.reconstruct.glob("*.dxf"))
+    if svgs:
+        paths = svgs
+        parse = slicer.parse_sheet_svg
+        if dxfs:
+            print(_("Note: {n} DXF file(s) ignored \u2013 the SVG files are used.")
+                  .format(n=len(dxfs)), file=sys.stderr)
+    elif dxfs:
+        paths = dxfs
+        parse = slicer.parse_sheet_dxf
+    else:
+        raise SystemExit(
+            _("No SVG or DXF files found in {d}.").format(d=args.reconstruct))
+
+    # ---- collect the plates with their placement metadata -------------------
+    plates = []           # (family_name, offset, rot, tx, ty, polygon, tag)
+    no_meta = 0
+    for p in paths:
+        for poly, _label, _anchor, data in parse(p):
+            if not data:
+                no_meta += 1
+                continue
+            fields = data.split("|")
+            if len(fields) != 6:
+                no_meta += 1
+                continue
+            tag, fam_name, off_s, rot_s, tx_s, ty_s = fields
+            try:
+                plates.append((fam_name, float(off_s), float(rot_s),
+                               float(tx_s), float(ty_s), poly, tag))
+            except ValueError:
+                no_meta += 1
+    if not plates:
+        raise SystemExit(
+            _("No reconstruction metadata found in {d} \u2013 the sheets were "
+              "not written by the interlock mode.").format(d=args.reconstruct))
+    if no_meta:
+        print(_("Note: {n} part(s) without reconstruction metadata were "
+                "skipped.").format(n=no_meta), file=sys.stderr)
+
+    # ---- cardboard thickness: --thickness wins, metadata is the fallback ----
+    meta_t = float(meta["thickness"])
+    if args.thickness is not None:
+        t = float(args.thickness)
+        print(_("Cardboard thickness {t:g} mm from --thickness "
+                "(sheet metadata: {m:g} mm).").format(t=t, m=meta_t))
+    else:
+        t = meta_t
+        print(_("Cardboard thickness {t:g} mm from the sheet metadata.")
+              .format(t=t))
+
+    # ---- rebuild the plane families exactly like build_plan ----------------
+    # build_plan derives the family normals deterministically (azimuth 0
+    # for A, `angle` for B, both anchored at the mesh bounds centre), so
+    # the same rule reproduces the original frame bit for bit.
+    centre = np.asarray(meta["centre"], dtype=float)
+    tilts = [float(b) for b in meta["tilts"]]
+    families = {
+        "A": Family("A", _family_normal(0.0, tilts[0]), centre),
+        "B": Family("B", _family_normal(float(meta["angle"]), tilts[1]),
+                    centre),
+    }
+
+    # ---- back-transform every plate into its plane frame and extrude --------
+    pieces = []
+    skipped = 0
+    for fam_name, offset, rot, tx, ty, poly, tag in plates:
+        fam = families.get(fam_name)
+        if fam is None:
+            print(_("WARNING: unknown family '{f}' in the metadata of plate "
+                    "{p} - plate skipped.").format(f=fam_name, p=tag),
+                  file=sys.stderr)
+            skipped += 1
+            continue
+        # Inverse of the sheet placement (rotate around the origin, then
+        # translate): subtract the translation first, then rotate back.
+        fpoly = rotate(translate(poly, -tx, -ty), -rot, origin=(0, 0))
+        try:
+            pm = trimesh.creation.extrude_polygon(fpoly, height=t)
+        except Exception as exc:
+            print(_("WARNING: could not extrude plate {p}: {e}").format(
+                p=tag, e=exc), file=sys.stderr)
+            skipped += 1
+            continue
+        # Centre the extrusion on its plane, then map the plane frame
+        # (u, v) into 3D via the family basis and move it onto the plane.
+        pm.apply_translation([0.0, 0.0, -t / 2.0])
+        pm.apply_transform(np.array([
+            [fam.u[0], fam.v[0], fam.normal[0], 0.0],
+            [fam.u[1], fam.v[1], fam.normal[1], 0.0],
+            [fam.u[2], fam.v[2], fam.normal[2], 0.0],
+            [0.0, 0.0, 0.0, 1.0]]))
+        pm.apply_translation(fam.origin(offset))
+        pieces.append(pm)
+    if not pieces:
+        raise SystemExit(_("No plate could be extruded."))
+
+    # ---- union into one watertight mesh --------------------------------------
+    try:
+        mesh = trimesh.boolean.union(pieces, engine="manifold")
+    except Exception:
+        mesh = trimesh.boolean.union(pieces)
+
+    # ---- export ---------------------------------------------------------------
+    ext = model_out.suffix.lower()
+    if ext not in (".stl", ".obj", ".ply"):
+        raise SystemExit(
+            _("Unsupported model format '{e}' \u2013 use stl, obj or ply.").format(
+                e=ext or model_out.name))
+    model_out.parent.mkdir(parents=True, exist_ok=True)
+    mesh.export(model_out)
+    print(_("Reconstructed {n} plate(s) from {f} file(s).").format(
+        n=len(pieces), f=len(paths)))
+    print(_("Model: {w:.1f} x {d:.1f} x {h:.1f} mm written to {f}").format(
+        w=mesh.bounds[1][0] - mesh.bounds[0][0],
+        d=mesh.bounds[1][1] - mesh.bounds[0][1],
+        h=mesh.bounds[1][2] - mesh.bounds[0][2],
+        f=model_out))
+    print(_("Note: the crossing slots leave small gaps where the plates "
+            "intersect \u2013 the reconstructed volume is slightly smaller "
+            "than the original."), file=sys.stderr)
+    kerf = slicer._sheet_kerf(paths)
+    if kerf > 0:
+        print(
+            _("Note: the contours are kerf-compensated \u2013 generate with "
+              "--kerf 0 for a 1:1 comparison with the original mesh."),
+            file=sys.stderr,
+        )
+
+
+def _part_data(tag: str, family: str, offset: float, rot: float,
+               tx: float, ty: float) -> str:
+    """Per-part reconstruction metadata string written to the sheets
+    (data-cs attribute / DXF XDATA): tag, family, plane offset and the
+    exact sheet placement (rotation + translation) that maps the plate's
+    family-frame polygon onto the sheet contour."""
+    return f"{tag}|{family}|{offset:.4f}|{rot:.4f}|{tx:.4f}|{ty:.4f}"
+
+
+def _meta_json(plan: InterlockPlan, thickness: float, angle: float,
+               tilts: list[float]) -> str:
+    """Global reconstruction metadata: everything --reconstruct needs to
+    rebuild the plane families without the input mesh. Field names are
+    mirrored by interlock.reconstruct_run()."""
+    return json.dumps({
+        "mode": "interlock",
+        "thickness": thickness,
+        "angle": angle,
+        "tilts": tilts,
+        "centre": [float(c) for c in plan.centre],
+    })
+
 
 def run(args) -> None:
     """Interlock pipeline, called from slicer.main() with parsed args."""
@@ -727,17 +945,30 @@ def run(args) -> None:
     cut_color = normalize_color(args.cut_color, "--cut-color")
     label_color = normalize_color(args.label_color, "--label-color")
 
+    # Reconstruction metadata: one global JSON blob (families, angle,
+    # tilts, centre) plus a per-part string carrying the exact sheet
+    # placement, so --reconstruct can map every nested contour back into
+    # its plane frame.
+    meta = _meta_json(plan, t, angle, tilts)
+
     if args.single_parts:
         for rank, part in enumerate(parts, 1):
             stem = args.output_dir / f"{part.tag}-{rank:03d}"
+            # Single-part exports translate the part to the origin; the
+            # callback receives the exact translation the exporter draws
+            # with, so the recorded placement always matches the contour.
+            # Default-arg binding pins `part` against the loop variable.
+            def data_fn(dx, dy, p=part):
+                return _part_data(p.tag, p.cs_family, p.cs_offset,
+                                  0.0, dx, dy)
             if "dxf" in args.format:
                 export_single_part_dxf(part, stem.with_suffix(".dxf"),
                                        args.label, cut_color, label_color,
-                                       args.kerf)
+                                       args.kerf, meta, data_fn)
             if "svg" in args.format:
                 export_single_part_svg(part, stem.with_suffix(".svg"),
                                        args.label, cut_color, label_color,
-                                       args.kerf)
+                                       args.kerf, meta, data_fn)
         print(_("Wrote files for {n} part(s) to {d}/").format(
             n=len(parts), d=args.output_dir))
         return
@@ -766,13 +997,19 @@ def run(args) -> None:
         n = seen.get(tag, 0) + 1
         seen[tag] = n
         stem = tag if tag_counts[tag] == 1 else f"{tag}_{n:02d}"
+        # Per-part metadata for this sheet: the placement of every nested
+        # contour (nesting rotation + translation of the placed part).
+        sheet_data = [
+            _part_data(p.part.tag, p.part.cs_family, p.part.cs_offset,
+                       p.rot, p.x, p.y)
+            for p in sheet.parts]
         if "dxf" in args.format:
             export_dxf(sheet, args.output_dir / f"{stem}.dxf", args.label,
-                       cut_color, label_color, args.kerf)
+                       cut_color, label_color, args.kerf, meta, sheet_data)
         if "svg" in args.format:
             export_svg(sheet, args.output_dir / f"{stem}.svg",
                        args.sheet_width, args.sheet_height, args.label,
-                       cut_color, label_color, args.kerf)
+                       cut_color, label_color, args.kerf, meta, sheet_data)
         print(_("  {stem}: {n} part(s)").format(stem=stem,
                                                 n=len(sheet.parts)))
     print(_("Done: output in {d}/").format(d=args.output_dir))

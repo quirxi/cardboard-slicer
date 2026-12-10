@@ -81,7 +81,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-tilt` | Tilt of each plate family out of the vertical, e.g. `10,-15` | `0,0` |
 | `--interlock-spacing` | Plane spacing per family in mm, e.g. `25` or `20,30` (two values = one per family) | `auto` |
 | `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
-| `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
+| `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
 | `--hole-diameter` | Diameter of the registration holes in mm (also used to detect the dowel holes when reconstructing) | `4.0` |
@@ -194,10 +194,13 @@ along **two families of parallel planes** (azimuth `--interlock-angle`
 between them, each family can lean out of the vertical with
 `--interlock-tilt`). Every plane produces a flat plate profile; where two
 plates of different families cross and both have material there, **both
-receive a through-slot** of width `thickness / sin(angle)` (wider for
-shallow angles, which is why angles below 15 degrees are rejected). The
-plates then slide together into a self-supporting weave – the classic
-slot-together system of dinosaur puzzles and flat-pack furniture.
+receive a through-slot**. At a right-angle crossing the slot is exactly
+`thickness` wide; at oblique crossings the mating plate's footprint shears
+through the plate, so the opening is wider (`thickness · (1 + |cos α|) /
+sin α`, measured across the material) – which is why angles below 15
+degrees are rejected. The plates then slide together into a
+self-supporting weave – the classic slot-together system of dinosaur
+puzzles and flat-pack furniture.
 
 How one crossing holds, seen from both directions (each plate stands
 edge-on inside the other plate's through-slot):
@@ -234,6 +237,36 @@ view along the A planes:              view along the B planes:
 - Un-cuttable debris (tiny slivers between merged slot bands) is dropped
   automatically with a console note; every crossing is guaranteed to be
   slotted in both plates.
+
+### Reconstructing interlock sheets
+
+`--reconstruct DIR` also works on interlock exports – the tool detects the
+interlock metadata in the sheets automatically and rebuilds the model in
+its **original frame** (no re-orientation needed):
+
+```bash
+python3 slicer.py model.stl --thickness 4 --interlock
+python3 slicer.py --reconstruct out --model check.stl
+```
+
+- The sheets carry everything the reconstruction needs: a global plan
+  (material thickness, family angle and tilts, model centre) plus a per-plate
+  record with its family, plane offset and exact sheet placement. No input
+  mesh and no CLI parameters are required – the sheets alone are the single
+  source of truth. `--thickness` still overrides the recorded value (a note
+  shows both).
+- Every plate is back-transformed onto its plane and extruded; the boolean
+  union of all plates yields one watertight mesh. The crossing slots leave
+  small gaps where the plates intersect, so the reconstructed volume is
+  slightly smaller than the original – by design, not an error.
+- Works with SVG and DXF sheets alike and with `--single-parts` exports.
+
+`tests/check_interlock_reconstruction.py MODEL` verifies the round trip
+end to end: it recomputes the interlock plan independently, rebuilds the
+expected model from it and checks that the reconstruction is watertight,
+matches that model's volume and stays inside the original bounds. The
+GitHub Actions workflow `.github/workflows/interlock-reconstruct.yml` runs
+this for all `tests/` models, oblique angles, kerf, DXF and single parts.
 
 ### Verify by reconstructing
 
@@ -368,6 +401,7 @@ python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
 python3 slicer.py --reconstruct out --model check.stl  # rebuilds the model from the sheets
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # audits an interlock export against a recomputed plan
+python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # round trip: interlock export -> --reconstruct -> geometry check
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).

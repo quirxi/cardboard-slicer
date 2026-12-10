@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import gettext
+import json
 import math
 import multiprocessing
 import os
@@ -83,6 +84,11 @@ class Part:
     # Identification tag in the sheet file names (interlock mode: plate
     # tags like "A01"; None in stacked mode - the layer number is used).
     tag: str | None = None
+    # Interlock reconstruction metadata (None in stacked mode): the plate's
+    # family name and its plane offset. Exported as per-part metadata so
+    # --reconstruct can place the plate back into 3D without the mesh.
+    cs_family: str | None = None
+    cs_offset: float | None = None
 
 
 @dataclass
@@ -397,7 +403,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
         # so exports use the same orientation the placement was computed for.
         shelf["sheet"].parts.append(Placed(
             Part(part.layer, part.z, poly, part.label, part.mirrored,
-                 part.tag),
+                 part.tag, part.cs_family, part.cs_offset),
             dx, dy, deg))
         register(shelf["idx"], poly, dx, dy)
         shelf["cursor_x"] += w + margin
@@ -517,7 +523,9 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                     Placed(Part(placed_item.part.layer, placed_item.part.z,
                                 poly, placed_item.part.label,
                                 placed_item.part.mirrored,
-                                placed_item.part.tag),
+                                placed_item.part.tag,
+                                placed_item.part.cs_family,
+                                placed_item.part.cs_offset),
                            dx, dy, deg))
                 register(dst, poly, dx, dy)
                 bump(dst)
@@ -671,8 +679,13 @@ def _import_ezdxf():
 def export_single_part_dxf(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF",
-                           kerf: float = 0.0):
-    """Export one part as its own DXF, translated to the origin (y-up)."""
+                           kerf: float = 0.0,
+                           meta_json: str | None = None,
+                           part_data_fn=None):
+    """Export one part as its own DXF, translated to the origin (y-up).
+
+    `part_data_fn(dx, dy)` optionally returns the per-part reconstruction
+    metadata for the translation the part is drawn with."""
     ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
@@ -680,9 +693,14 @@ def export_single_part_dxf(part: Part, path: Path, label: bool,
     doc.layers.add("CUT", color=hex_to_aci(cut_color))
     doc.layers.add("LABEL", color=hex_to_aci(label_color))
     doc.header.custom_vars.append("KERF", f"{kerf:g}")
+    try:
+        doc.appids.new(CS_APPID)
+    except Exception:
+        pass  # already registered
     poly = part.polygon
     minx, miny, _, _ = poly.bounds
-    _add_polygon_dxf(msp, poly, -minx, -miny)
+    _add_polygon_dxf(msp, poly, -minx, -miny,
+                     part_data_fn(-minx, -miny) if part_data_fn else None)
     if label and part.label is not None:
         text, fs, lx, ly = part.label
         msp.add_text(
@@ -690,15 +708,22 @@ def export_single_part_dxf(part: Part, path: Path, label: bool,
             dxfattribs={"layer": "LABEL", "height": fs},
         ).set_placement((lx - minx, ly - miny),
                         align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    if meta_json is not None:
+        _add_meta_point_dxf(msp, doc, meta_json)
     doc.saveas(path)
 
 
 def export_single_part_svg(part: Part, path: Path, label: bool,
                            cut_color: str = "#FF0000",
                            label_color: str = "#0000FF",
-                           kerf: float = 0.0):
+                           kerf: float = 0.0,
+                           meta_json: str | None = None,
+                           part_data_fn=None):
     """Export one part as its own SVG with a tight viewBox, transparent
-    background and the usual y-flip (model/DXF y-up, SVG y-down)."""
+    background and the usual y-flip (model/DXF y-up, SVG y-down).
+
+    `part_data_fn(dx, dy)` optionally returns the per-part reconstruction
+    metadata for the translation the part is drawn with."""
     pad = 2.0
     minx, miny, maxx, maxy = part.polygon.bounds
     w = maxx - minx + 2 * pad
@@ -713,7 +738,9 @@ def export_single_part_svg(part: Part, path: Path, label: bool,
         f'<!-- cardboard-slicer kerf={kerf:g} -->',
         f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (cut)" '
         f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
-        _polygon_svg(part.polygon, dx, dy, h),
+        _polygon_svg(part.polygon, dx, dy, h)[:-2]
+        + (f' data-cs="{part_data_fn(dx, dy)}"' if part_data_fn else "")
+        + '/>',
         '</g>',
     ]
     if label:
@@ -728,12 +755,17 @@ def export_single_part_svg(part: Part, path: Path, label: bool,
             lines.append(
                 f'<text x="{cx:.2f}" y="{cy:.2f}" font-size="{fs}">{text}</text>')
         lines.append('</g>')
+    if meta_json is not None:
+        lines.append(f'<metadata id="cardboard-slicer">{meta_json}</metadata>')
     lines.append('</svg>')
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
 _SVG_VIEWBOX_RE = re.compile(r'viewBox="0 0 ([\d.]+) ([\d.]+)"')
-_SVG_PATH_RE = re.compile(r'<path d="([^"]+)"')
+_SVG_PATH_RE = re.compile(r'<path d="([^"]+)"([^>]*?)/>')
+_SVG_DATACS_RE = re.compile(r'data-cs="([^"]*)"')
+_SVG_META_RE = re.compile(
+    r'<metadata id="cardboard-slicer">(.*?)</metadata>', re.S)
 _SVG_TEXT_RE = re.compile(
     r'<text x="([-.\d]+)" y="([-.\d]+)"[^>]*>([^<]+)</text>')
 _COORD_RE = re.compile(r'[ML]\s+(-?[\d.]+)\s+(-?[\d.]+)')
@@ -775,42 +807,53 @@ def _parse_cut_path(d: str, sheet_h: float) -> Polygon | None:
     return _sanitize(orient(Polygon(rings[0], rings[1:]), 1.0))
 
 
-def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None, Point | None]]:
+def parse_sheet_svg(path: Path) -> list[tuple[Polygon, str | None, Point | None,
+                                           str | None]]:
     """Parse one exported SVG (sheet or single part) into
-    (polygon, label, label anchor) triples with polygons in model coordinates.
+    (polygon, label, label anchor, part metadata) tuples with polygons in
+    model coordinates.
 
     The label text ("L13 z=60.0mm", "L13" or "13") is assigned to the part
     whose area contains the text anchor point; parts without a readable
     label get None. The anchor is the text centre in model coordinates - it
     marks the readable orientation of the label (always the top of the
     contour in the model frame) and serves as the exact 180 degree oracle
-    when restoring the layer orientation."""
+    when restoring the layer orientation. The per-part metadata (interlock
+    mode, `data-cs` attribute) maps the nested contour back into its plane
+    frame; None for stacked-mode exports."""
     text = path.read_text(encoding="utf-8")
     vb = _SVG_VIEWBOX_RE.search(text)
     if not vb:
         raise SystemExit(
             _("Could not parse {f} \u2013 no viewBox found.").format(f=path))
     sheet_h = float(vb.group(2))
-    polys = [p for p in (_parse_cut_path(d, sheet_h)
-                         for d in _SVG_PATH_RE.findall(text))
-             if p is not None and not p.is_empty]
-    pairs = [(poly, None, None) for poly in polys]
+    polys = []
+    for _d, attrs in _SVG_PATH_RE.findall(text):
+        p = _parse_cut_path(_d, sheet_h)
+        if p is None or p.is_empty:
+            continue
+        m = _SVG_DATACS_RE.search(attrs)
+        polys.append((p, m.group(1) if m else None))
+    pairs = [(poly, None, None, data) for poly, data in polys]
     for x_s, y_s, label in _SVG_TEXT_RE.findall(text):
         mx, my = float(x_s), sheet_h - float(y_s)
         pt = Point(mx, my)
-        for i, (poly, lab, _a) in enumerate(pairs):
+        for i, (poly, lab, _a, data) in enumerate(pairs):
             if lab is None and poly.covers(pt):
-                pairs[i] = (poly, label.strip(), pt)
+                pairs[i] = (poly, label.strip(), pt, data)
                 break
     return pairs
 
 
-def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]]:
-    """Parse one exported DXF sheet into (polygon, label) pairs in model
-    coordinates (DXF is y-up like the model, so no flip is needed).
-    Cut contours are closed LWPOLYLINEs on layer CUT, labels are TEXT
-    entities on layer LABEL. Rings are grouped into parts by even-odd
-    containment, so parts nested inside the hollow of another part work."""
+def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None,
+                                            str | None]]:
+    """Parse one exported DXF sheet into (polygon, label, anchor, part
+    metadata) tuples in model coordinates (DXF is y-up like the model, so
+    no flip is needed). Cut contours are closed LWPOLYLINEs on layer CUT,
+    labels are TEXT entities on layer LABEL. Rings are grouped into parts
+    by even-odd containment, so parts nested inside the hollow of another
+    part work. Per-part reconstruction metadata comes from the exterior
+    ring's XDATA (interlock mode; None for stacked-mode exports)."""
     ezdxf = _import_ezdxf()
     try:
         doc = ezdxf.readfile(path)
@@ -818,7 +861,16 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]
         raise SystemExit(
             _("Could not read {f}: {e}").format(f=path, e=exc))
     msp = doc.modelspace()
+
+    def xdata_str(e) -> str | None:
+        try:
+            tags = e.get_xdata(CS_APPID)
+        except Exception:
+            return None
+        return "".join(t[1] for t in tags if t[0] == 1000) or None
+
     rings: list[Polygon] = []
+    ring_data: list[str | None] = []
     for e in msp.query("LWPOLYLINE"):
         if e.dxf.layer != "CUT" or not e.closed:
             continue
@@ -827,7 +879,13 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]
             ring = Polygon(pts)
             if not ring.is_empty:
                 rings.append(ring)
-    rings.sort(key=lambda r: -r.area)
+                ring_data.append(xdata_str(e))
+    # Sort rings (largest first) TOGETHER with their metadata - sorting
+    # the rings alone would leave ring_data in file order and silently
+    # hand every part another part's reconstruction metadata.
+    pairs_rd = sorted(zip(rings, ring_data), key=lambda rd: -rd[0].area)
+    rings = [r for r, _d in pairs_rd]
+    ring_data = [d for _r, d in pairs_rd]
     # Group rings by nesting depth parity: depth 0 = part exterior,
     # depth 1 = hole, depth 2 = exterior of a part nested inside another
     # part's hollow, and so on. Even-odd against part exteriors alone
@@ -842,7 +900,7 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]
                     best = j
         parent[i] = best
     part_of_ring: dict[int, int] = {}
-    parts: list[tuple[Polygon, list]] = []
+    parts: list[tuple[Polygon, list, str | None]] = []
     for i, r in enumerate(rings):
         d, k = 0, i
         while parent[k] is not None:
@@ -850,11 +908,11 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]
             k = parent[k]
         if d % 2 == 0:
             part_of_ring[i] = len(parts)
-            parts.append((r, []))
+            parts.append((r, [], ring_data[i]))
         else:
             parts[part_of_ring[parent[i]]][1].append(r.exterior)
-    pairs = [(_sanitize(Polygon(ext.exterior, holes)), None, None)
-             for ext, holes in parts]
+    pairs = [(_sanitize(Polygon(ext.exterior, holes)), None, None, data)
+             for ext, holes, data in parts]
     for e in msp.query("TEXT MTEXT"):
         if e.dxf.layer != "LABEL":
             continue
@@ -867,9 +925,9 @@ def parse_sheet_dxf(path: Path) -> list[tuple[Polygon, str | None, Point | None]
             label = e.text
             pos = e.dxf.insert
         pt = Point(pos[0], pos[1])
-        for i, (poly, lab, _a) in enumerate(pairs):
+        for i, (poly, lab, _a, data) in enumerate(pairs):
             if lab is None and poly.covers(pt):
-                pairs[i] = (poly, label.strip(), pt)
+                pairs[i] = (poly, label.strip(), pt, data)
                 break
     return pairs
 
@@ -1240,6 +1298,37 @@ def _sheet_kerf(paths: list[Path]) -> float:
     return 0.0
 
 
+def _read_sheet_meta(svg_dir: Path) -> dict | None:
+    """Read the global reconstruction metadata written by the interlock
+    exporter: the ``<metadata id="cardboard-slicer">`` block from the first
+    SVG sheet, or the chunked XDATA of the META point from the first DXF
+    sheet. Returns None when no metadata is present (stacked-mode export)."""
+    try:
+        svg = next(iter(sorted(svg_dir.glob("*.svg"))), None)
+        if svg is not None:
+            text = svg.read_text(encoding="utf-8", errors="replace")
+            m = _SVG_META_RE.search(text)
+            if m:
+                return json.loads(m.group(1))
+        dxf = next(iter(sorted(svg_dir.glob("*.dxf"))), None)
+        if dxf is not None:
+            ezdxf = _import_ezdxf()
+            doc = ezdxf.readfile(dxf)
+            for e in doc.modelspace().query("POINT"):
+                if e.dxf.layer != "META":
+                    continue
+                try:
+                    tags = e.get_xdata(CS_APPID)
+                except Exception:
+                    continue
+                joined = "".join(t[1] for t in tags if t[0] == 1000)
+                if joined:
+                    return json.loads(joined)
+    except Exception:
+        return None
+    return None
+
+
 def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
                             model_out: Path, hole_diameter: float):
     """Read every *.svg (or *.dxf) sheet in `svg_dir` (sheet or single-part
@@ -1265,7 +1354,7 @@ def reconstruct_from_sheets(svg_dir: Path, thickness: float | None,
     unlabelled = 0
     kerf = _sheet_kerf(paths)
     for p in paths:
-        for poly, label, anchor in parse(p):
+        for poly, label, anchor, _data in parse(p):
             m = _LABEL_RE.match(label) if label else None
             if m is None:
                 unlabelled += 1
@@ -1940,9 +2029,35 @@ def _label_xy(placed: Placed) -> tuple[str, float, float, float] | None:
     return text, fs, x, y
 
 
+# XDATA application id used for the interlock reconstruction metadata in
+# DXF files (registered in the APPID table, attached to cut polylines and
+# to a META point carrying the global plan as chunked JSON strings).
+CS_APPID = "CARDBOARD_SLICER"
+# XDATA strings are limited to 255 bytes - chunk the global metadata JSON.
+_XDATA_CHUNK = 200
+
+
+def _xdata_chunks(text: str) -> list:
+    """Split `text` into <=200-char XDATA strings (group code 1000)."""
+    return [(1000, text[i:i + _XDATA_CHUNK])
+            for i in range(0, len(text), _XDATA_CHUNK)]
+
+
+def _add_meta_point_dxf(msp, doc, meta_json: str):
+    """Attach the global reconstruction metadata to an invisible-ish POINT
+    on a dedicated META layer (parsers only look at CUT/LABEL, so this is
+    ignored by every other consumer)."""
+    if "META" not in doc.layers:
+        doc.layers.add("META", color=8)
+    pt = msp.add_point((0.0, 0.0), dxfattribs={"layer": "META"})
+    pt.set_xdata(CS_APPID, _xdata_chunks(meta_json))
+
+
 def export_dxf(sheet: Sheet, path: Path, label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF",
-               kerf: float = 0.0):
+               kerf: float = 0.0,
+               meta_json: str | None = None,
+               part_data: list[str | None] | None = None):
     """Export one sheet as DXF (y-up, millimetre units)."""
     ezdxf = _import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
@@ -1951,9 +2066,15 @@ def export_dxf(sheet: Sheet, path: Path, label: bool,
     doc.layers.add("CUT", color=hex_to_aci(cut_color))
     doc.layers.add("LABEL", color=hex_to_aci(label_color))
     doc.header.custom_vars.append("KERF", f"{kerf:g}")
-    for placed in sheet.parts:
+    try:
+        doc.appids.new(CS_APPID)
+    except Exception:
+        pass  # already registered
+    for i, placed in enumerate(sheet.parts):
         poly = placed.part.polygon
-        _add_polygon_dxf(msp, poly, placed.x, placed.y)
+        data = (part_data[i] if part_data is not None
+                and i < len(part_data) else None)
+        _add_polygon_dxf(msp, poly, placed.x, placed.y, data)
     if label:
         for placed in sheet.parts:
             lbl = _label_xy(placed)
@@ -1965,16 +2086,24 @@ def export_dxf(sheet: Sheet, path: Path, label: bool,
                 dxfattribs={"layer": "LABEL", "height": fs,
                             "rotation": placed.rot},
             ).set_placement((cx, cy), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    if meta_json is not None:
+        _add_meta_point_dxf(msp, doc, meta_json)
     doc.saveas(path)
 
 
-def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
+def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float,
+                     data: str | None = None):
     # Round to the same precision the SVG export uses (3 decimals):
     # full float64 coordinates survive an STL round trip badly, because
     # float32 quantisation can merge almost-identical vertices into
     # degenerate faces.
     pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in poly.exterior.coords]
-    msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT", "closed": True})
+    ext = msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT", "closed": True})
+    # Per-part reconstruction metadata rides on the exterior ring's XDATA
+    # (interlock mode; the parser reads it back to map the nested contour
+    # into its plane frame).
+    if data is not None:
+        ext.set_xdata(CS_APPID, _xdata_chunks(data))
     for ring in poly.interiors:
         pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in ring.coords]
         msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT", "closed": True})
@@ -1983,17 +2112,22 @@ def _add_polygon_dxf(msp, poly: Polygon, dx: float, dy: float):
 def export_svg(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                label: bool,
                cut_color: str = "#FF0000", label_color: str = "#0000FF",
-               kerf: float = 0.0):
+               kerf: float = 0.0,
+               meta_json: str | None = None,
+               part_data: list[str | None] | None = None):
     """SVG export with a y-flip: model and DXF y point up, SVG y points down –
     mirror on export so both views show the same orientation."""
     return _export_svg_inner(sheet, path, sheet_w, sheet_h, label,
-                             cut_color, label_color, kerf)
+                             cut_color, label_color, kerf,
+                             meta_json, part_data)
 
 
 def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                       label: bool,
                       cut_color: str = "#FF0000", label_color: str = "#0000FF",
-                      kerf: float = 0.0):
+                      kerf: float = 0.0,
+                      meta_json: str | None = None,
+                      part_data: list[str | None] | None = None):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -2005,9 +2139,16 @@ def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
         f'<g id="CUT" inkscape:groupmode="layer" inkscape:label="CUT (cut)" '
         f'fill="none" stroke="{cut_color}" stroke-width="0.2">',
     ]
-    for placed in sheet.parts:
+    for i, placed in enumerate(sheet.parts):
         poly = placed.part.polygon
-        lines.append(_polygon_svg(poly, placed.x, placed.y, sheet_h))
+        # Per-part reconstruction metadata (interlock mode): written as a
+        # data attribute on the part's path so --reconstruct can map the
+        # nested/rotated sheet contour back into its plane frame.
+        data = (f' data-cs="{part_data[i]}"'
+                if part_data is not None and i < len(part_data)
+                and part_data[i] is not None else "")
+        lines.append(_polygon_svg(poly, placed.x, placed.y, sheet_h)[:-2]
+                     + data + '/>')
     lines.append("</g>")
     if label:
         lines.append(f'<g id="LABEL" inkscape:groupmode="layer" '
@@ -2029,6 +2170,10 @@ def _export_svg_inner(sheet: Sheet, path: Path, sheet_w: float, sheet_h: float,
                 f'{tr}>{text}</text>'
             )
         lines.append("</g>")
+    # Global reconstruction metadata (interlock mode): a JSON blob that
+    # --reconstruct reads to rebuild the plane families without the mesh.
+    if meta_json is not None:
+        lines.append(f'<metadata id="cardboard-slicer">{meta_json}</metadata>')
     lines.append("</svg>")
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -2228,6 +2373,14 @@ def main(argv=None):
             # next to the sheet files - that is where a reconstruction
             # belongs when the sheets live outside the default out dir
             model_out = args.reconstruct / "reconstructed.stl"
+        meta = _read_sheet_meta(args.reconstruct)
+        if meta and meta.get("mode") == "interlock":
+            # Interlock sheets carry their own reconstruction plan in the
+            # per-part data-cs attributes / XDATA - delegate to the module
+            # that produced them.
+            import interlock
+            interlock.reconstruct_run(args, model_out, meta)
+            return
         reconstruct_from_sheets(args.reconstruct, args.thickness,
                                 model_out, args.hole_diameter)
         return

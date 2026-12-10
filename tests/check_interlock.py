@@ -121,7 +121,7 @@ def main():
             pairs = slicer.parse_sheet_svg(f)
         else:
             pairs = slicer.parse_sheet_dxf(f)
-        for poly, label, _anchor in pairs:
+        for poly, label, _anchor, _data in pairs:
             if label is None:
                 fail(f"{f.name}: a cut contour has no label tag")
             if label in exported:
@@ -165,12 +165,14 @@ def main():
             if not (seg_in_a and seg_in_b):
                 continue
             crossings += 1
+            band_width = interlock._slot_band_width(args.thickness,
+                                                    plan.dihedral_deg)
             slot_in_a = interlock._crossing_slots(
                 pa.family, pa.offset, pb.profile,
-                pb.family, pb.offset, plan.slot_width)
+                pb.family, pb.offset, band_width, args.thickness)
             slot_in_b = interlock._crossing_slots(
                 pb.family, pb.offset, pa.profile,
-                pa.family, pa.offset, plan.slot_width)
+                pa.family, pa.offset, band_width, args.thickness)
             if not slot_in_a:
                 fail(f"crossing of {pa.family.name}@{pa.offset:.1f} and "
                      f"{pb.family.name}@{pb.offset:.1f}: no slot in the "
