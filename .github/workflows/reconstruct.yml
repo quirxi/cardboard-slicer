@@ -12,9 +12,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Geometries: cone (one-sided overhang, rotationally symmetric),
+          # sphere (overhangs everywhere), cube (prismatic, no overhangs),
+          # hollow cylinder (rotationally symmetric + central cavity),
+          # hourglass (steep overhangs from both sides), teardrops.
           - { name: cone, path: tests/cone/cone.stl }
           - { name: teardrop, path: tests/teardrop/teardrop.stl }
           - { name: teardrop-hollow, path: tests/teardrop-hollow/TeardropHollow.stl }
+          - { name: sphere, path: tests/sphere/sphere.stl }
+          - { name: cube, path: tests/cube/cube.stl }
+          - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }
+          - { name: hourglass, path: tests/hourglass/hourglass.stl }
+          # Input formats: the same cone as OBJ, PLY and a DXF round trip.
+          - { name: cone-obj, path: tests/cone/cone.obj }
+          - { name: cone-ply, path: tests/cone/cone.ply }
+          - { name: cone-dxf, path: tests/cone/cone.stl, format: dxf }
     steps:
       - uses: actions/checkout@v4
 
@@ -31,7 +43,7 @@ jobs:
             --thickness 5 \
             --output-dir "out/${{ matrix.name }}" \
             --sheet-width 1200 --sheet-height 600 --margin 10 \
-            --kerf 0 --holes --format svg
+            --kerf 0 --holes --format ${{ matrix.format || 'svg' }}
 
       - name: Reconstruct ${{ matrix.name }}
         run: |
