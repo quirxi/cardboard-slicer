@@ -134,6 +134,15 @@ msgstr ""
 "unter der Deckfläche in Blindlöchern; die oberste Schicht beim Zusammenbau "
 "von Hand ausrichten und kleben."
 
+msgid ""
+"Note: the bottom layer is not drilled – the dowels start one layer above the "
+"bottom face in blind holes; align and glue the bottom layer by hand during "
+"assembly."
+msgstr ""
+"Hinweis: Die unterste Schicht ist nicht gebohrt – die Dübel beginnen eine "
+"Schicht über der Bodenfläche in Blindlöchern; die unterste Schicht beim "
+"Zusammenbau von Hand ausrichten und kleben."
+
 msgid "Registration holes: {n} segment(s), drilled in {d} of {m} layers."
 msgstr "Passlöcher: {n} Segment(e), in {d} von {m} Schichten gebohrt."
 

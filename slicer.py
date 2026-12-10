@@ -1100,6 +1100,28 @@ def _restore_orientation(
         prev_poly = poly
         prev_holes = _find_holes(poly, hole_d)
         memory.append(poly)
+
+    # The bottom layer is not drilled (the dowels start in blind holes one
+    # layer above the bottom face), so it was only centroid-centred in its
+    # arbitrary sheet rotation. Re-align it to the first drilled layer by
+    # contour overlap, like any other hole-less layer.
+    if (entries and len(polys) >= 2
+            and len(_find_holes(entries[0][2], hole_d)) < 2):
+        raw0, anchor0, mir0 = entries[0][2], entries[0][3], entries[0][4]
+        c0 = raw0.centroid
+        target = polys[1].centroid
+        candidates = []
+        for step in range(0, 360, 15):
+            cand = translate(rotate(raw0, step, origin=c0),
+                             xoff=target.x - c0.x, yoff=target.y - c0.y)
+            anch = None
+            if anchor0 is not None:
+                anch = translate(rotate(Point(anchor0.x, anchor0.y), step,
+                                        origin=c0),
+                                 xoff=target.x - c0.x, yoff=target.y - c0.y)
+            candidates.extend(_variants(cand, anch, target, mir0))
+        refs = memory[1:1 + k_mem] if len(memory) > 1 else None
+        polys[0] = _choose(candidates, refs)
     return polys, exact, approx
 
 
@@ -1625,10 +1647,11 @@ def plan_hole_segments(parts: list[Part], diameter: float,
     Layers that no segment covers stay un-drilled. When `covers` is given,
     hole positions are additionally restricted to the area covered by the
     neighbouring layer, so the dowel ends stay hidden in the glued model.
-    The top layer is never drilled: the dowels of the last segment end
-    one layer below the visible top face, in blind holes backed by the
-    top layer's material - the top layer itself is aligned by its
-    contour (and label) during assembly.
+    The outer layers are never drilled: the dowels of the first and last
+    segment end one layer inside the visible bottom/top faces, in blind
+    holes backed by the outer layer's material - the bottom and top
+    layers themselves are aligned by their contour (and label) during
+    assembly, so no dowel end is visible on the glued model.
     Returns a list of (first_layer, last_layer, positions)."""
     if diameter <= 0 or not parts:
         return []
@@ -1657,26 +1680,43 @@ def plan_hole_segments(parts: list[Part], diameter: float,
             idx = idx + lead - 1
         return segments
 
+    bottom_layer = parts[0].layer
+
     def sink_top_end(plan: list[tuple[int, int,
                                        list[tuple[float, float]]]]
                      ) -> list[tuple[int, int, list[tuple[float, float]]]]:
         """Trim the top layer off the last segment so the dowel ends sit
         in blind holes one layer below the visible top face instead of
         emerging on it."""
-        if plan and plan[-1][1] >= top_layer:
+        while plan and plan[-1][1] >= top_layer:
             l0, l1, pos = plan[-1]
             if l1 - 1 >= l0:
                 plan[-1] = (l0, l1 - 1, pos)
-            else:
-                plan.pop()
+                break
+            plan.pop()
+        return plan
+
+    def sink_bottom_start(plan: list[tuple[int, int,
+                                           list[tuple[float, float]]]]
+                          ) -> list[tuple[int, int,
+                                          list[tuple[float, float]]]]:
+        """Trim the bottom layer off the first segment so the dowel ends
+        sit in blind holes one layer above the visible bottom face
+        instead of emerging on it."""
+        while plan and plan[0][0] <= bottom_layer:
+            l0, l1, pos = plan[0]
+            if l1 - 1 >= l0:
+                plan[0] = (l0 + 1, l1, pos)
+                break
+            plan.pop(0)
         return plan
 
     if (all(_is_circular(p.polygon) for p in parts)
             and all(not p.polygon.interiors for p in parts)):
-        plan1 = sink_top_end(build(1))
-        plan2 = sink_top_end(build(2))
+        plan1 = sink_bottom_start(sink_top_end(build(1)))
+        plan2 = sink_bottom_start(sink_top_end(build(2)))
         return plan1 if len(plan1) <= len(plan2) else plan2
-    return sink_top_end(build(2))
+    return sink_bottom_start(sink_top_end(build(2)))
 
 
 def registration_holes(count: int, diameter: float, parts: list[Part],
@@ -2180,15 +2220,22 @@ def main(argv=None):
                                 i=i, a=l0, b=l1, k=len(seg_positions),
                                 l=(l1 - l0 + 1) * thickness))
                 if drilled < len(parts):
-                    if parts[-1].layer not in holes_by_layer:
+                    outer = {parts[0].layer, parts[-1].layer} - set(holes_by_layer)
+                    if parts[-1].layer in outer:
                         print(
                             _("Note: the top layer is not drilled – the dowels end "
                               "one layer below the top face in blind holes; align "
                               "and glue the top layer by hand during assembly."),
                             file=sys.stderr,
                         )
-                    n_roomless = len(parts) - drilled \
-                        - (1 if parts[-1].layer not in holes_by_layer else 0)
+                    if parts[0].layer in outer:
+                        print(
+                            _("Note: the bottom layer is not drilled – the dowels start "
+                              "one layer above the bottom face in blind holes; align "
+                              "and glue the bottom layer by hand during assembly."),
+                            file=sys.stderr,
+                        )
+                    n_roomless = len(parts) - drilled - len(outer)
                     if n_roomless > 0:
                         print(
                             _("Note: {n} layers have no room for the holes – align and "
