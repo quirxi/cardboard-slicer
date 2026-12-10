@@ -1,0 +1,48 @@
+name: interlock
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  interlock:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Geometries: prism, round bodies, hollow body, steep overhangs.
+          - { name: cube, path: tests/cube/cube.stl }
+          - { name: sphere, path: tests/sphere/sphere.stl }
+          - { name: cone, path: tests/cone/cone.stl }
+          - { name: hourglass, path: tests/hourglass/hourglass.stl }
+          - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }
+          # Parameter variations on the cube: oblique families and kerf.
+          - { name: cube-angle60, path: tests/cube/cube.stl, angle: 60 }
+          - { name: cube-angle120, path: tests/cube/cube.stl, angle: 120 }
+          - { name: cube-kerf, path: tests/cube/cube.stl, kerf: 1 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check ${{ matrix.name }}
+        run: |
+          python3 tests/check_interlock.py "${{ matrix.path }}" \
+            --thickness 4 \
+            --interlock-angle ${{ matrix.angle || 90 }} \
+            --kerf ${{ matrix.kerf || 0 }} \
+            --output-dir "out/${{ matrix.name }}"
+
+      - name: Upload the sheets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interlock-${{ matrix.name }}
+          path: out/${{ matrix.name }}

@@ -8,6 +8,10 @@ Die Schichten werden als **gestapelte Vollformen** geschnitten: Jede Scheibe wir
 flach aus Karton ausgeschnitten und übereinander geklebt, bis das komplette Objekt
 entsteht.
 
+Mit `--interlock` wird das Modell stattdessen in zwei Familien flacher Platten
+zerlegt, die **wie IKEA-Möbel ineinander gesteckt** werden – ohne Kleben für die
+Grundstruktur (siehe [Interlock-Modus](#interlock-modus-steckplatten)).
+
 Die englische Original-Dokumentation findest du in [README.md](README.md).
 
 ## Installation
@@ -69,9 +73,14 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--top-label` | Wo das Label der obersten Schicht landet: `underside` schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (mit dem Label nach unten kleben; beide Kartonflächen sollten gleich aussehen), `visible` lässt es nach dem Zusammenbau lesbar, `none` lässt es weg | `underside` |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
+| `--interlock` | Interlock-Modus: zerlegt das Modell in zwei Familien ineinander gesteckter Platten statt in gestapelte Schichten (siehe [Interlock-Modus](#interlock-modus-steckplatten)); nicht kombinierbar mit `--holes`, `--hole-position`, `--layers`, `--reconstruct` und `--top-label`-Werten außer `underside` | aus |
+| `--interlock-angle` | Azimut-Winkel zwischen den beiden Plattenfamilien in Grad; 90 = klassisches Kreuz | `90` |
+| `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
+| `--interlock-spacing` | Ebenen-Abstand pro Familie in mm, z. B. `25` oder `20,30` (zwei Werte = eine pro Familie) | `auto` |
+| `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | neben den Bögen (`<DIR>/reconstructed.stl`); `--output-dir` verschiebt sie nach `<output-dir>/reconstructed.stl` |
-| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
+| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm (dient auch zum Erkennen der Dowel-Löcher bei der Rekonstruktion) | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
@@ -85,7 +94,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
 
 ```bash
-python3 slicer.py kegel.stl --thickness 2 --height 150 --holes --hole-diameter 4
+python3 slicer.py kegel.stl --thickness 2 --height 150 --hole-diameter 4
 ```
 
 Großes Modell auf mehreren 900 × 600-mm-Bögen, ohne Gravur-Beschriftung:
@@ -104,7 +113,7 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
 Eine einzelne beschädigte Schicht nachschneiden, als eigene Datei (ohne Nesting):
 
 ```bash
-python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --holes --format svg
+python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --format svg
 ```
 
 Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
@@ -112,6 +121,19 @@ Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
 
 ```bash
 python3 slicer.py modell.stl --thickness 5 --single-parts
+```
+
+Das 3D-Modell aus den exportierten Bögen wieder aufbauen, um das Ergebnis zu
+prüfen (die Kartondicke wird aus den Label-Höhen abgeleitet):
+
+```bash
+python3 slicer.py --reconstruct out --model check.stl
+```
+
+Steckmodell aus 4-mm-Karton, Plattenfamilien unter 60 Grad:
+
+```bash
+python3 slicer.py modell.stl --thickness 4 --interlock --interlock-angle 60
 ```
 
 ## Funktionsweise
@@ -131,8 +153,8 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    8 Strategien); das Layout mit den
    wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
    sind die Ergebnisse reproduzierbar.
-5. **Passlöcher** – mit `--holes` werden die Schichten automatisch in einem oder
-   mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
+5. **Passlöcher** – die Schichten werden automatisch (`--no-holes` schaltet das
+   ab) in einem oder mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
    (kreisförmige, hohlraumfreie Querschnitte) bekommen einen einzelnen Dübel,
    alles andere – auch hohle rotationssymmetrische Körper, bei denen ein
    einzelner außen liegender Dübel die Schichten aus der Stapel-Ebene kippen
@@ -167,6 +189,55 @@ python3 slicer.py modell.stl --thickness 5 --single-parts
    eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
    Laser-Workflows.
 
+## Interlock-Modus (Steckplatten)
+
+Mit `--interlock` wird das Modell nicht in horizontale Schichten geschnitten,
+sondern entlang **zweier Familien paralleler Ebenen** (Azimut
+`--interlock-angle` dazwischen, jede Familie kann mit `--interlock-tilt` aus
+der Vertikalen gekippt werden). Jede Ebene liefert ein flaches Plattenprofil;
+wo sich zwei Platten verschiedener Familien kreuzen und beide dort Material
+haben, bekommen **beide eine Durchgangsnut** der Breite `Dicke / sin(Winkel)`
+(flachen Winkeln => breitere Nuten, deshalb werden Winkel unter 15 Grad
+abgelehnt). Die Platten werden dann zu einem selbsttragenden Geflecht
+zusammengeschoben – das klassische Stecksystem von Dino-Puzzles und
+Flatpack-Möbeln.
+
+Wie eine Kreuzung hält, von beiden Richtungen gesehen (jede Platte steht
+kantig in der Durchgangsnut der anderen Platte):
+
+```
+Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
+(A kantig, B flach)                   (B kantig, A flach)
+
+ ________________________              ________________________
+|           __           |            |           __           |
+|          |  |          |            |          |  |          |
+|          |  |          |            |          |  |          |
+|__________|__|__________|            |__________|__|__________|
+            ^ A steht                              ^ B steht
+              in B's Nut                             in A's Nut
+```
+
+- **Platten-Tags statt Schicht-Labels**: Jede Komponente erhält einen Tag
+  `A01`, `A02b`, `B03` … (Familie + Ebenennummer, Buchstaben-Suffix für
+  mehrere Komponenten auf einer Ebene, z. B. die beiden Wände eines Hohlkörpers).
+  Die Tags sind die Labels auf dem Bogen und steuern die Montage – anders als
+  im Stapel-Modus bleiben sie am fertigen Modell sichtbar.
+- **Montage**: Alle Platten schneiden, dann die B-Platten einzeln in die
+  A-Platten schieben; die Reihenfolge spielt keine Rolle.
+- **Ebenen-Abstand**: `--interlock-spacing auto` leitet einen gleichmäßigen
+  Abstand aus der Modellgröße ab, damit Nuten sich nicht verschmelzen;
+  explizite Werte pro Familie (`25` oder `20,30`) überschreiben das.
+  `--interlock-adaptive` verteilt die Ebenen beider Familien entlang der
+  Oberflächenkrümmung neu (mit `FAKTOR` zum uniformen Raster hin gemischt).
+- **Inhärente Kreuzungslücke**: Weil beide Platten einer Kreuzung eine volle
+  Durchgangsnut tragen, bleibt an jeder Kreuzung eine kleine t × t Lücke –
+  bei Steckkonstruktionen aus einem einzigen Material normal; wo nötig
+  schließen Dübel oder Leim sie.
+- Nicht schneidbare Reste (winzige Splitter zwischen verschmolzenen Nutbändern)
+  werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
+  garantiert in beiden Platten genutet.
+
 ### Rekonstruktion als Prüfung
 
 Die geschnittenen Bögen enthalten jede Schichtkontur samt Beschriftung – genug
@@ -177,7 +248,7 @@ Teils, extrudiert es mit `--thickness` und stapelt das Ergebnis auf der
 beschrifteten Z-Höhe:
 
 ```bash
-python3 slicer.py --reconstruct out --thickness 2 --model check.stl
+python3 slicer.py --reconstruct out --model check.stl
 ```
 
 - **Export mit eingeschalteten Beschriftungen fahren** (Standard): Teile ohne
@@ -193,8 +264,9 @@ python3 slicer.py --reconstruct out --thickness 2 --model check.stl
   das Modell bis auf eine globale Drehung wiedergibt. Ohne Passlöcher lässt
   sich die Schichtdrehung nur näherungsweise aus der Kontur-Überlappung
   benachbarter Schichten bestimmen – das Werkzeug warnt, und das Ergebnis kann
-  "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Für eine
-  exakt ausgerichtete Rekonstruktion mit `--holes` exportieren.
+  "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Mit den
+  Standard-Passlöchern wird jede gebohrte Schicht exakt platziert; nur
+  `--no-holes` erzwingt die Näherung.
 - **Die gespiegelte oberste Schicht wird zurückgespiegelt.** Mit
   `--top-label underside` endet das Label der obersten Schicht auf ` u`; die
   Rekonstruktion spiegelt diese Schicht zurück, sodass das Modell dem
@@ -257,7 +329,7 @@ Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Nam
 Anführungszeichen setzen oder die Raute weglassen:
 
 ```bash
-python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 \
     --cut-color '#00FF00' --label-color orange    # korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # auch korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar
@@ -301,8 +373,9 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply und tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
-python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # baut das Modell aus den Bögen wieder auf
+python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den Bögen wieder auf
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
+python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
