@@ -1401,19 +1401,27 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
     of layers starting at the first (bottom-most) layer of `sub`.
 
     A layer carries the positions when its contour, eroded by the clearance
-    zone, contains all hole centres. `forbid` lists (x, y, dist) keep-outs
-    used on transition layers, so a new hole set never touches the holes of
-    the segment below. Returns (positions, number of leading layers) or
-    (None, 0). Ties keep the largest centre distance; a single hole is
-    placed as far away from the keep-outs as possible (diametrically
-    opposite on rotationally symmetric bodies)."""
+    zone, contains all hole centres. The first layer of `sub` is a segment
+    start: its holes must additionally rest on the material of the layer
+    below (cover of the layer below that), or the dowel bottom would be
+    exposed in that layer's overhang ring and visible from underneath.
+    `forbid` lists (x, y, dist) keep-outs used on transition layers, so a
+    new hole set never touches the holes of the segment below. Returns
+    (positions, number of leading layers) or (None, 0). Ties keep the
+    largest centre distance; a single hole is placed as far away from the
+    keep-outs as possible (diametrically opposite on rotationally
+    symmetric bodies)."""
     eros = []
-    for p in sub:
+    for i, p in enumerate(sub):
         base = p.polygon
         if covers is not None:
             cov = covers.get(p.layer)
             if cov is not None:
                 base = base.intersection(cov)
+            if i == 0:
+                below = covers.get(p.layer - 2)
+                if below is not None:
+                    base = base.intersection(below)
         eros.append(base.buffer(-rad, resolution=16))
     minx = min(p.polygon.bounds[0] for p in sub)
     maxx = max(p.polygon.bounds[2] for p in sub)
@@ -1651,7 +1659,9 @@ def plan_hole_segments(parts: list[Part], diameter: float,
     segment end one layer inside the visible bottom/top faces, in blind
     holes backed by the outer layer's material - the bottom and top
     layers themselves are aligned by their contour (and label) during
-    assembly, so no dowel end is visible on the glued model.
+    assembly. Every segment start additionally rests on the material of
+    the layer below, so no dowel bottom is exposed in an overhang ring
+    and no dowel end is visible anywhere on the glued model.
     Returns a list of (first_layer, last_layer, positions)."""
     if diameter <= 0 or not parts:
         return []
