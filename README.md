@@ -137,9 +137,10 @@ python3 slicer.py model.stl --thickness 5 --single-parts
    model changes too much (overhangs, narrowing tip), the next segment starts at
    the last drilled layer of the previous one – the **transition layer carries
    both hole sets**, so the new dowels anchor in the lower stack. The dowels
-   never emerge on the visible top face: the last segment ends one layer below
-   the top, so its dowels sit in blind holes backed by the top layer's material
-   and the top layer is aligned by hand. The console
+   never emerge on the visible top or bottom face: the first and last segments
+   end one layer inside the outer faces, so their dowels sit in blind holes
+   backed by the outer layer's material and the bottom/top layers are aligned
+   by hand – the glued model's surface stays completely hole-free. The console
    prints every segment with its dowel length (segment height). Layers that no
    segment covers are reported and must be aligned by hand when gluing.
    `--hole-position` overrides the automatic placement with a fixed position.
