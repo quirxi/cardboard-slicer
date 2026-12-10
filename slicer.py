@@ -216,6 +216,17 @@ def rotate_poly(poly: Polygon, deg: float) -> Polygon:
                           [[rp(p) for p in r.coords] for r in poly.interiors]), 1.0)
 
 
+def _part_key(p: Part):
+    """Unique identity of a part for nesting caches and phase-2 bookkeeping.
+
+    Interlock plates split into several components that all share the same
+    (layer, z) - the plane number and z=0 - so the unique tag (A05, A05b,
+    ...) is used when present. Stacked-mode parts (one part per layer,
+    tag may be None) fall back to (layer, z), which is unique there.
+    """
+    return p.tag if p.tag is not None else (p.layer, p.z)
+
+
 def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
          rotate: bool = True, sort_mode: str = "area",
          phase2_rounds: int = 8, consolidate_from: float = 0.5) -> list[Sheet]:
@@ -458,18 +469,18 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     visited: dict = {}
     for idx, s in enumerate(sheets):
         for p in s.parts:
-            visited.setdefault((p.part.layer, p.part.z), set()).add(idx)
+            visited.setdefault(_part_key(p.part), set()).add(idx)
 
     # Phase 2 candidates are always built from the original (unrotated)
     # model polygon with ABSOLUTE angles, so a candidate's `deg` is the
     # part's final orientation. This keeps Placed.rot consistent with the
     # placed polygon (poly == rotate_poly(base, rot)) for the label
     # transform, and makes the candidate cache keyed by (layer, z) valid.
-    orig_poly = {(p.layer, p.z): p.polygon for p in parts}
+    orig_poly = {_part_key(p): p.polygon for p in parts}
     cands_cache: dict = {}
 
     def build_cands(part):
-        key = (part.layer, part.z)
+        key = _part_key(part)
         if key not in cands_cache:
             base = orig_poly[key]
             cands = []
@@ -483,13 +494,12 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
 
     def try_move(src, placed_item, cands, dsts, hollow_only):
         src_sheet = sheets[src]
-        key = (placed_item.part.layer, placed_item.part.z)
+        key = _part_key(placed_item.part)
         seen = visited.setdefault(key, set())
         for dst in dsts:
             if dst == src or dst in seen or not sheets[dst].parts:
                 continue
-            res = blf_try(dst, cands, hollow_only,
-                          (placed_item.part.layer, placed_item.part.z))
+            res = blf_try(dst, cands, hollow_only, key)
             if res:
                 poly, dx, dy, deg = res
                 src_sheet.parts.remove(placed_item)
