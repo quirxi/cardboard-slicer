@@ -80,7 +80,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply` | neben den Bögen (`<DIR>/reconstructed.stl`); `--output-dir` verschiebt sie nach `<output-dir>/reconstructed.stl` |
-| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | aus |
+| `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
 | `--hole-diameter` | Durchmesser der Passlöcher in mm (dient auch zum Erkennen der Dowel-Löcher bei der Rekonstruktion) | `4.0` |
 | `--hole-position` | Manuelle Lochposition(en) in Modellkoordinaten als `x,y` (zwei Positionen mit `;` trennen); negative Koordinaten brauchen die `=`-Form, z. B. `--hole-position=-20,20`; überschreibt die automatische Platzierung | – |
 | `--cut-color` | Farbe der Schnittkonturen (`#RRGGBB` oder Name wie `red`) | `red` |
@@ -94,7 +94,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
 
 ```bash
-python3 slicer.py kegel.stl --thickness 2 --height 150 --holes --hole-diameter 4
+python3 slicer.py kegel.stl --thickness 2 --height 150 --hole-diameter 4
 ```
 
 Großes Modell auf mehreren 900 × 600-mm-Bögen, ohne Gravur-Beschriftung:
@@ -113,7 +113,7 @@ python3 slicer.py modell.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --la
 Eine einzelne beschädigte Schicht nachschneiden, als eigene Datei (ohne Nesting):
 
 ```bash
-python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --holes --format svg
+python3 slicer.py modell.stl --thickness 5 --layers 12 --single-parts --format svg
 ```
 
 Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
@@ -121,6 +121,13 @@ Jedes Teil als einzelne nummerierte Datei für skriptgesteuerte Laser-Automation
 
 ```bash
 python3 slicer.py modell.stl --thickness 5 --single-parts
+```
+
+Das 3D-Modell aus den exportierten Bögen wieder aufbauen, um das Ergebnis zu
+prüfen (die Kartondicke wird aus den Label-Höhen abgeleitet):
+
+```bash
+python3 slicer.py --reconstruct out --model check.stl
 ```
 
 Steckmodell aus 4-mm-Karton, Plattenfamilien unter 60 Grad:
@@ -146,8 +153,8 @@ python3 slicer.py modell.stl --thickness 4 --interlock --interlock-angle 60
    8 Strategien); das Layout mit den
    wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
    sind die Ergebnisse reproduzierbar.
-5. **Passlöcher** – mit `--holes` werden die Schichten automatisch in einem oder
-   mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
+5. **Passlöcher** – die Schichten werden automatisch (`--no-holes` schaltet das
+   ab) in einem oder mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
    (kreisförmige, hohlraumfreie Querschnitte) bekommen einen einzelnen Dübel,
    alles andere – auch hohle rotationssymmetrische Körper, bei denen ein
    einzelner außen liegender Dübel die Schichten aus der Stapel-Ebene kippen
@@ -257,8 +264,9 @@ python3 slicer.py --reconstruct out --model check.stl
   das Modell bis auf eine globale Drehung wiedergibt. Ohne Passlöcher lässt
   sich die Schichtdrehung nur näherungsweise aus der Kontur-Überlappung
   benachbarter Schichten bestimmen – das Werkzeug warnt, und das Ergebnis kann
-  "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Für eine
-  exakt ausgerichtete Rekonstruktion mit `--holes` exportieren.
+  "verdrillt" aussehen, obwohl jede Querschnittsform korrekt ist. Mit den
+  Standard-Passlöchern wird jede gebohrte Schicht exakt platziert; nur
+  `--no-holes` erzwingt die Näherung.
 - **Die gespiegelte oberste Schicht wird zurückgespiegelt.** Mit
   `--top-label underside` endet das Label der obersten Schicht auf ` u`; die
   Rekonstruktion spiegelt diese Schicht zurück, sodass das Modell dem
@@ -321,7 +329,7 @@ Beide Parameter verstehen Hex-Codes (`#RRGGBB`, Raute optional) und einfache Nam
 Anführungszeichen setzen oder die Raute weglassen:
 
 ```bash
-python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 \
     --cut-color '#00FF00' --label-color orange    # korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # auch korrekt
 python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # FALLE: bash-Kommentar

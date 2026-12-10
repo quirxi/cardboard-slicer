@@ -653,7 +653,9 @@ def run(args) -> None:
     # ---- validate the parameter combination -----------------------------
     if args.input is None:
         raise SystemExit(_("An input file is required for --interlock."))
-    for flag, value in (("--holes", args.holes),
+    # --holes defaults to on for the stacking mode; only an *explicit* --holes
+    # conflicts with --interlock (there are no registration holes to drill).
+    for flag, value in (("--holes", args.holes is True),
                         ("--hole-position", args.hole_position),
                         ("--layers", args.layers),
                         ("--reconstruct", args.reconstruct)):

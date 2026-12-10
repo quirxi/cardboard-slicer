@@ -77,7 +77,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | next to the sheets (`<DIR>/reconstructed.stl`); `--output-dir` moves it to `<output-dir>/reconstructed.stl` |
-| `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `off` |
+| `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
 | `--hole-diameter` | Diameter of the registration holes in mm (also used to detect the dowel holes when reconstructing) | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
 | `--cut-color` | Color of the cut contours (`#RRGGBB` or a name like `red`) | `red` |
@@ -91,7 +91,7 @@ reconstructing](#verify-by-reconstructing)).
 Cone from 2 mm cardboard, scaled to 150 mm height, with registration holes:
 
 ```bash
-python3 slicer.py cone.stl --thickness 2 --height 150 --holes --hole-diameter 4
+python3 slicer.py cone.stl --thickness 2 --height 150 --hole-diameter 4
 ```
 
 Large model across multiple 900 × 600 mm sheets, without engraved labels:
@@ -110,7 +110,7 @@ python3 slicer.py model.ply --thickness 2 --kerf 0.2 --cut-color '#00FF00' --lab
 Re-cut a single damaged layer, as its own file (skips nesting entirely):
 
 ```bash
-python3 slicer.py model.stl --thickness 5 --layers 12 --single-parts --holes --format svg
+python3 slicer.py model.stl --thickness 5 --layers 12 --single-parts --format svg
 ```
 
 Export every part as an individual numbered file for script-driven laser
@@ -118,6 +118,13 @@ automation (one file per part per format, transparent SVG background):
 
 ```bash
 python3 slicer.py model.stl --thickness 5 --single-parts
+```
+
+Rebuild a 3D model from the exported sheets to verify the result (the
+cardboard thickness is derived from the label heights):
+
+```bash
+python3 slicer.py --reconstruct out --model check.stl
 ```
 
 Slot-together model from 4 mm cardboard, plate families at 60 degrees:
@@ -143,8 +150,8 @@ python3 slicer.py model.stl --thickness 4 --interlock --interlock-angle 60
    up to 8 strategies);
    the layout with the fewest sheets wins, and ties keep the default strategy
    so results stay reproducible.
-5. **Registration holes** – with `--holes` the layers are drilled automatically in
-   one or more **segments**: solid rotationally symmetric bodies (circular,
+5. **Registration holes** – the layers are drilled automatically (`--no-holes`
+   turns this off) in one or more **segments**: solid rotationally symmetric bodies (circular,
    cavity-free cross sections) get a single dowel, everything else – including
    hollow rotationally symmetric bodies, where a single off-centre dowel would
    let the layers tilt out of the stacking plane – a pair of holes as far apart as
@@ -247,7 +254,8 @@ python3 slicer.py --reconstruct out --model check.stl
   global rotation. Without registration holes the layer rotation can only be
   approximated from the contour overlap of neighbouring layers – the tool
   warns and the result may look twisted, while every cross-section stays
-  correct. Export with `--holes` for an exactly aligned reconstruction.
+  correct. With the default holes on, every drilled layer is placed exactly;
+  only `--no-holes` forces this approximation.
 - **The mirrored top layer is un-mirrored.** With `--top-label underside` the
   top layer's label ends in ` u`; the reconstruction reflects that layer back,
   so the model matches the original mesh.
@@ -306,7 +314,7 @@ Both parameters accept hex codes (`#RRGGBB`, hash optional) and simple names:
 quote it or drop the hash:
 
 ```bash
-python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 --holes \
+python3 slicer.py tests/cone/cone.stl --thickness 2 --height 150 \
     --cut-color '#00FF00' --label-color orange    # correct
 python3 slicer.py tests/cone/cone.stl --cut-color green --label-color orange  # also correct
 python3 slicer.py tests/cone/cone.stl --cut-color #00FF00  # TRAP: bash comment

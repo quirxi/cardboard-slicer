@@ -2120,11 +2120,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "tight viewBox and transparent background instead "
                                "of nesting parts on sheets (default: off)"))
     parser.add_argument("--holes", action=argparse.BooleanOptionalAction,
-                        default=False,
+                        default=None,
                         help=_("Cut registration holes into the layers for "
                                "aligning the stack during assembly; hole count "
                                "and positions are chosen automatically, "
-                               "--hole-position overrides (default: off)"))
+                               "--hole-position overrides (default: on)"))
     parser.add_argument("--hole-diameter", type=float, default=4.0, metavar=_("MM"),
                         help=_("Diameter of the registration holes in mm "
                                "(default: 4; also used to detect the dowel "
@@ -2244,7 +2244,8 @@ def main(argv=None):
     parts = apply_kerf(parts, args.kerf)
 
     positions = parse_hole_positions(args.hole_position) if args.hole_position else None
-    if args.holes or positions:
+    # --holes defaults to on: None means the flag was not given explicitly.
+    if args.holes is not False or positions:
         if positions:
             holes, hole_parts = registration_holes(
                 len(positions), args.hole_diameter, parts, positions)
