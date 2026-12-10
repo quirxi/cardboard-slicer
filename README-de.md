@@ -41,6 +41,12 @@ installieren ist.
 ## Nutzung
 
 ```bash
+python3 slicer.py modell.stl --thickness 2 --format dxf --output-dir out
+```
+
+Beide Ausgabeformate in einem Lauf:
+
+```bash
 python3 slicer.py modell.stl --thickness 2 --format dxf svg --output-dir out
 ```
 
@@ -62,7 +68,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | Parameter | Bedeutung | Standard |
 |---|---|---|
 | `--thickness` | Kartondicke = Schichtabstand in mm; im `--reconstruct`-Modus wird sie aus den Label-Z-Höhen abgeleitet und muss nur angegeben werden, wenn die Labels keine Z-Höhe tragen | `2.0` |
-| `--format` | `dxf`, `svg` oder beides | `dxf svg` |
+| `--format` | `dxf`, `svg` oder beides | `svg` |
 | `--output-dir` | Ausgabeverzeichnis | `./out` |
 | `--sheet-width` / `--sheet-height` | Bogenmaße in mm | `600 x 400` |
 | `--margin` | Abstand zwischen Teilen und zum Rand in mm | `5.0` |

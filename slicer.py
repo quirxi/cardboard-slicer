@@ -6,6 +6,7 @@ contours per cardboard sheet as DXF and/or SVG.
 
 Example:
     python3 slicer.py model.stl --thickness 2 --format dxf svg --output-dir out
+    (--format defaults to svg; add dxf or both explicitly when needed)
 """
 
 from __future__ import annotations
@@ -2096,8 +2097,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Cardboard thickness / layer spacing in mm "
                                "(default: 2; in --reconstruct mode it is "
                                "derived from the label heights)"))
-    parser.add_argument("--format", nargs="+", choices=["dxf", "svg"], default=["dxf", "svg"],
-                        help=_("Output formats (default: dxf svg)"))
+    parser.add_argument("--format", nargs="+", choices=["dxf", "svg"], default=["svg"],
+                        help=_("Output formats (default: svg)"))
     parser.add_argument("--output-dir", type=Path, default=Path("out"), metavar=_("DIR"),
                         help=_("Output directory (default: ./out)"))
     parser.add_argument("--sheet-width", type=float, default=600.0, metavar=_("MM"),
