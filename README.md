@@ -231,7 +231,7 @@ contour and its label (`L13 z=25.0mm`), extrudes it by `--thickness` and stacks
 the result at its labelled z height:
 
 ```bash
-python3 slicer.py --reconstruct out --thickness 2 --model check.stl
+python3 slicer.py --reconstruct out --model check.stl
 ```
 
 - **Run the export with labels on** (default): parts without a readable label
@@ -351,7 +351,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # creates tests/cone/cone.stl/.obj/.ply and tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
-python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # rebuilds the model from the sheets
+python3 slicer.py --reconstruct out --model check.stl  # rebuilds the model from the sheets
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # audits an interlock export against a recomputed plan
 ```

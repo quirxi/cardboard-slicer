@@ -241,7 +241,7 @@ Teils, extrudiert es mit `--thickness` und stapelt das Ergebnis auf der
 beschrifteten Z-Höhe:
 
 ```bash
-python3 slicer.py --reconstruct out --thickness 2 --model check.stl
+python3 slicer.py --reconstruct out --model check.stl
 ```
 
 - **Export mit eingeschalteten Beschriftungen fahren** (Standard): Teile ohne
@@ -365,7 +365,7 @@ msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardbo
 ```bash
 python3 tests/cone/make_test_models.py   # erzeugt tests/cone/cone.stl/.obj/.ply und tests/sphere.stl
 python3 slicer.py tests/cone/cone.stl --thickness 10 --output-dir out
-python3 slicer.py --reconstruct out --thickness 10 --model check.stl  # baut das Modell aus den Bögen wieder auf
+python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den Bögen wieder auf
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 ```
