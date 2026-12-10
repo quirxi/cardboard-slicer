@@ -641,3 +641,40 @@ msgstr ""
 
 msgid "{flag} cannot be combined with --interlock."
 msgstr "{flag} kann nicht mit --interlock kombiniert werden."
+
+msgid ""
+"No reconstruction metadata found in {d} \u2013 the sheets were not written by "
+"the interlock mode."
+msgstr ""
+"Keine Rekonstruktions-Metadaten in {d} gefunden \u2013 die Dateien wurden nicht "
+"im Interlock-Modus erzeugt."
+
+msgid "Note: {n} part(s) without reconstruction metadata were skipped."
+msgstr "Hinweis: {n} Teil(e) ohne Rekonstruktions-Metadaten wurden übersprungen."
+
+msgid ""
+"Cardboard thickness {t:g} mm from --thickness (sheet metadata: {m:g} mm)."
+msgstr ""
+"Kartondicke {t:g} mm aus --thickness (Metadaten der Dateien: {m:g} mm)."
+
+msgid "Cardboard thickness {t:g} mm from the sheet metadata."
+msgstr "Kartondicke {t:g} mm aus den Metadaten der Dateien."
+
+msgid ""
+"WARNING: unknown family '{f}' in the metadata of plate {p} - plate skipped."
+msgstr ""
+"WARNUNG: Unbekannte Familie '{f}' in den Metadaten der Platte {p} \u2013 Platte "
+"übersprungen."
+
+msgid "No plate could be extruded."
+msgstr "Keine Platte konnte extrudiert werden."
+
+msgid "Reconstructed {n} plate(s) from {f} file(s)."
+msgstr "{n} Platte(n) aus {f} Datei(en) rekonstruiert."
+
+msgid ""
+"Note: the crossing slots leave small gaps where the plates intersect \u2013 the "
+"reconstructed volume is slightly smaller than the original."
+msgstr ""
+"Hinweis: Die Kreuzungsnuten lassen kleine Lücken, wo sich die Platten "
+"kreuzen \u2013 das rekonstruierte Volumen ist etwas kleiner als das Original."

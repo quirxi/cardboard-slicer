@@ -1,0 +1,55 @@
+name: interlock-reconstruct
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  interlock-reconstruct:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Geometries: prism, round bodies, hollow body, steep overhangs.
+          - { name: cube, path: tests/cube/cube.stl }
+          - { name: sphere, path: tests/sphere/sphere.stl }
+          - { name: cone, path: tests/cone/cone.stl }
+          - { name: hourglass, path: tests/hourglass/hourglass.stl }
+          - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }
+          - { name: teardrop, path: tests/teardrop/teardrop.stl }
+          # Parameter variations on the cube: oblique families, kerf,
+          # DXF round trip and single-part export.
+          - { name: cube-angle60, path: tests/cube/cube.stl, angle: 60 }
+          - { name: cube-tilt, path: tests/cube/cube.stl, tilt: "15,0" }
+          - { name: cube-kerf, path: tests/cube/cube.stl, kerf: 1 }
+          - { name: cube-dxf, path: tests/cube/cube.stl, format: dxf }
+          - { name: cube-single-parts, path: tests/cube/cube.stl, single_parts: "yes" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check ${{ matrix.name }}
+        run: |
+          python3 tests/check_interlock_reconstruction.py "${{ matrix.path }}" \
+            --thickness 4 \
+            --interlock-angle ${{ matrix.angle || 90 }} \
+            --interlock-tilt "${{ matrix.tilt || '0,0' }}" \
+            --kerf ${{ matrix.kerf || 0 }} \
+            --format ${{ matrix.format || 'svg' }} \
+            ${{ matrix.single_parts == 'yes' && '--single-parts' || '' }} \
+            --output-dir "out/${{ matrix.name }}"
+
+      - name: Upload the reconstruction
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interlock-reconstructed-${{ matrix.name }}
+          path: out/${{ matrix.name }}
