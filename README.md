@@ -186,6 +186,22 @@ shallow angles, which is why angles below 15 degrees are rejected). The
 plates then slide together into a self-supporting weave – the classic
 slot-together system of dinosaur puzzles and flat-pack furniture.
 
+How one crossing holds, seen from both directions (each plate stands
+edge-on inside the other plate's through-slot):
+
+```
+view along the A planes:              view along the B planes:
+(A edge-on, B flat)                   (B edge-on, A flat)
+
+ ________________________              ________________________
+|           __           |            |           __           |
+|          |  |          |            |          |  |          |
+|          |  |          |            |          |  |          |
+|__________|__|__________|            |__________|__|__________|
+            ^ A stands                             ^ B stands
+              in B's slot                           in A's slot
+```
+
 - **Plate tags replace layer labels**: every component is tagged `A01`,
   `A02b`, `B03` … (family + plane number, letter suffix for several
   components on one plane, e.g. the two walls of a hollow body). The tags

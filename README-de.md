@@ -195,6 +195,22 @@ abgelehnt). Die Platten werden dann zu einem selbsttragenden Geflecht
 zusammengeschoben – das klassische Stecksystem von Dino-Puzzles und
 Flatpack-Möbeln.
 
+Wie eine Kreuzung hält, von beiden Richtungen gesehen (jede Platte steht
+kantig in der Durchgangsnut der anderen Platte):
+
+```
+Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
+(A kantig, B flach)                   (B kantig, A flach)
+
+ ________________________              ________________________
+|           __           |            |           __           |
+|          |  |          |            |          |  |          |
+|          |  |          |            |          |  |          |
+|__________|__|__________|            |__________|__|__________|
+            ^ A steht                              ^ B steht
+              in B's Nut                             in A's Nut
+```
+
 - **Platten-Tags statt Schicht-Labels**: Jede Komponente erhält einen Tag
   `A01`, `A02b`, `B03` … (Familie + Ebenennummer, Buchstaben-Suffix für
   mehrere Komponenten auf einer Ebene, z. B. die beiden Wände eines Hohlkörpers).
