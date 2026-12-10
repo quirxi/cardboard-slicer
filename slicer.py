@@ -31,7 +31,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely import make_valid
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"
 from shapely.affinity import affine_transform, rotate, translate
 from shapely.ops import polylabel, unary_union
 from shapely.strtree import STRtree
