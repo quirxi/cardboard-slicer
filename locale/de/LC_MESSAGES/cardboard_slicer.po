@@ -56,8 +56,8 @@ msgstr "3D-Modell in Lasercut-Schichten für Karton-Stapelbau zerlegen."
 msgid "Input file: STL, OBJ or PLY"
 msgstr "Eingabedatei: STL, OBJ oder PLY"
 
-msgid "Output formats (default: dxf svg)"
-msgstr "Ausgabeformate (Standard: dxf svg)"
+msgid "Output formats (default: svg)"
+msgstr "Ausgabeformate (Standard: svg)"
 
 msgid "Output directory (default: ./out)"
 msgstr "Ausgabeverzeichnis (Standard: ./out)"

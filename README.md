@@ -39,6 +39,12 @@ without it and reports how to install it if a DXF feature is used.
 ## Usage
 
 ```bash
+python3 slicer.py model.stl --thickness 2 --format dxf --output-dir out
+```
+
+Both output formats in one run:
+
+```bash
 python3 slicer.py model.stl --thickness 2 --format dxf svg --output-dir out
 ```
 
@@ -59,7 +65,7 @@ reconstructing](#verify-by-reconstructing)).
 | Parameter | Meaning | Default |
 |---|---|---|
 | `--thickness` | Cardboard thickness = layer spacing in mm; in `--reconstruct` mode it is derived from the label z heights and only needs to be passed when the labels carry no z | `2.0` |
-| `--format` | `dxf`, `svg` or both | `dxf svg` |
+| `--format` | `dxf`, `svg` or both | `svg` |
 | `--output-dir` | Output directory | `./out` |
 | `--sheet-width` / `--sheet-height` | Sheet size in mm | `600 x 400` |
 | `--margin` | Spacing between parts and to the sheet edge in mm | `5.0` |
