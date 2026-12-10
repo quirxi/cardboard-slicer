@@ -67,16 +67,19 @@ def initial_transforms(mesh: trimesh.Trimesh, recon: trimesh.Trimesh):
     """Candidate initial poses: centroid pre-alignment (the reconstruction
     sits at an arbitrary xy position and its z starts at 0 while the
     original may sit anywhere) plus the in-plane rotations the
-    reconstruction can differ by (canonical principal axis rotation,
-    180-degree ambiguities)."""
+    reconstruction can differ by (a coarse 15-degree scan - nesting can
+    rotate each part independently, and symmetric footprints such as a
+    square make the principal-axis hint degenerate - refined by the
+    principal axis hint and its 90-degree ambiguities)."""
     # In-plane principal axis of the original as a starting hint.
     xy = mesh.vertices[:, :2] - mesh.vertices[:, :2].mean(axis=0)
     cov = xy.T @ xy
     evals, evecs = np.linalg.eigh(cov)
     axis = evecs[:, -1]
     hint = np.degrees(np.arctan2(axis[1], axis[0])) % 360.0
-    angles = sorted({0.0, 90.0, 180.0, 270.0, hint, (hint + 90.0) % 360.0,
-                     (hint + 180.0) % 360.0, (hint + 270.0) % 360.0})
+    angles = sorted({a * 15.0 for a in range(24)}
+                    | {hint, (hint + 90.0) % 360.0,
+                       (hint + 180.0) % 360.0, (hint + 270.0) % 360.0})
     shift = mesh.centroid - recon.centroid
     out = []
     center = recon.centroid

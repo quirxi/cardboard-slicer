@@ -1007,6 +1007,28 @@ def _restore_orientation(
         return (min(defined, key=lambda t: t[0])[1][0]
                 if defined else pool[0][0])
 
+    def _choose_stepwise(step_variants: list, refs: list[Polygon]) -> Polygon:
+        """Pick the rotation step by contour overlap against the placed
+        layers, then resolve the within-step variants (180 degree / mirror
+        branches) with the normal _choose hierarchy.
+
+        The anchor oracle must NOT pre-filter the 15 degree scan: a hole-less
+        layer has to follow the frame of the already placed layers, which is
+        defined by the dowel-pair alignment (pair line horizontal), not by
+        the label-up convention. Pre-filtering by the anchor would lock the
+        scan to label-up-ish steps and pick a wrong rotation whenever the
+        pair line is not horizontal in the model frame (e.g. a square with
+        the holes on its diagonal).
+        """
+        best_variants = None
+        best_score = None
+        for variants in step_variants:
+            score = max(sum(_iou(cand, r) for r in refs)
+                        for cand, _a, _t in variants)
+            if best_score is None or score > best_score + 1e-9:
+                best_variants, best_score = variants, score
+        return _choose(best_variants, refs)
+
     for _layer, _z, poly, anchor, is_mirrored in entries:
         holes = _find_holes(poly, hole_d)
         if len(holes) >= 2:
@@ -1081,7 +1103,7 @@ def _restore_orientation(
                                          is_mirrored), None)
             else:
                 pc = prev_poly.centroid
-                candidates = []
+                step_variants = []
                 for step in range(0, 360, 15):
                     cand = translate(rotate(poly, step, origin=c),
                                      xoff=pc.x - c.x, yoff=pc.y - c.y)
@@ -1090,9 +1112,10 @@ def _restore_orientation(
                         anch = translate(rotate(Point(anchor.x, anchor.y),
                                                 step, origin=c),
                                          xoff=pc.x - c.x, yoff=pc.y - c.y)
-                    candidates.extend(_variants(cand, anch, pc, is_mirrored))
+                    step_variants.append(_variants(cand, anch, pc,
+                                                   is_mirrored))
                 refs = memory[-k_mem:] if memory else [prev_poly]
-                poly = _choose(candidates, refs)
+                poly = _choose_stepwise(step_variants, refs)
             approx += 1
         if not poly.is_valid:
             poly = poly.buffer(0)
@@ -1110,7 +1133,7 @@ def _restore_orientation(
         raw0, anchor0, mir0 = entries[0][2], entries[0][3], entries[0][4]
         c0 = raw0.centroid
         target = polys[1].centroid
-        candidates = []
+        step_variants = []
         for step in range(0, 360, 15):
             cand = translate(rotate(raw0, step, origin=c0),
                              xoff=target.x - c0.x, yoff=target.y - c0.y)
@@ -1119,9 +1142,13 @@ def _restore_orientation(
                 anch = translate(rotate(Point(anchor0.x, anchor0.y), step,
                                         origin=c0),
                                  xoff=target.x - c0.x, yoff=target.y - c0.y)
-            candidates.extend(_variants(cand, anch, target, mir0))
+            step_variants.append(_variants(cand, anch, target, mir0))
         refs = memory[1:1 + k_mem] if len(memory) > 1 else None
-        polys[0] = _choose(candidates, refs)
+        if refs:
+            polys[0] = _choose_stepwise(step_variants, refs)
+        else:
+            polys[0] = _choose(
+                [v for variants in step_variants for v in variants], refs)
     return polys, exact, approx
 
 
