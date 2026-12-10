@@ -76,7 +76,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-spacing` | Plane spacing per family in mm, e.g. `25` or `20,30` (two values = one per family) | `auto` |
 | `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
-| `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply` | next to the sheets (`<DIR>/reconstructed.stl`); `--output-dir` moves it to `<output-dir>/reconstructed.stl` |
+| `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
 | `--hole-diameter` | Diameter of the registration holes in mm (also used to detect the dowel holes when reconstructing) | `4.0` |
 | `--hole-position` | Manual hole position(s) in model coordinates as `x,y` (two positions separated by `;`); negative coordinates need the `=` form, e.g. `--hole-position=-20,20`; overrides the automatic placement | – |
