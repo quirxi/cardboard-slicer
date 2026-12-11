@@ -486,22 +486,25 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
     crossing (which leaves an empty t x t column), each plate yields in
     only ONE half of the column: family A's slot is clamped to the LOWER
     half (its own web stays above), family B's slot to the UPPER half
-    (its web stays below). The clamp plane is the middle of the OVERLAP
-    of both plates' material along the crossing line, computed from the
-    mid-depth (zeta = 0) crossing line clipped against BOTH polygons in
-    their own flat frames. Both plates run this identical, symmetric
-    computation, so both clamp at the exact same 3D plane: A's web
-    fills B's slot, B's web fills A's slot, and the two webs touch
-    face-to-face at the split plane. The result is a completely filled
-    crossing column with zero interpenetration.
+    (its web stays below). The split surface is the plane through the
+    middle of the OVERLAP of both plates' material along the crossing
+    line, perpendicular to that line, computed from the mid-depth
+    (zeta = 0) crossing line clipped against BOTH polygons in their own
+    flat frames. Both plates run this identical, symmetric computation,
+    so both clamp at the exact same 3D plane: A's web fills B's slot,
+    B's web fills A's slot, and the two webs touch face-to-face at the
+    split plane. The result is a completely filled crossing column with
+    zero interpenetration.
 
     Per sampled depth band the band segment (clipped against the other
-    plate's material, as in the through style) is trimmed in this
-    plate's own frame: endpoints are sorted by u (the in-plane "up"
-    axis), the segment is clamped exactly at u_split - no overshoot
-    there, so the mating webs meet cleanly - and the remaining outer
-    end(s) get the usual SLOT_END_OVERSHOOT so the slot cuts through
-    cleanly where the other plate's material ends.
+    plate's material, as in the through style) is clamped by its
+    parameter along the crossing line: the zeta shift of the band's
+    centre line is perpendicular to the line, so the split parameter is
+    the SAME for all three bands and the clamp cuts every band exactly
+    on the shared split plane. The clamped end gets no overshoot (the
+    mating web must meet it cleanly); the remaining outer end(s) get
+    the usual SLOT_END_OVERSHOOT so the slot cuts through cleanly where
+    the other plate's material ends.
 
     A band segment that lies entirely in the half this plate keeps is
     simply dropped: above the split plane family B always yields to A
@@ -510,12 +513,23 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
     For several disjoint overlap intervals (non-convex plates) the
     overall extent is split once - still collision-free and separable.
     """
-    keep_below = fa.name == "A"  # A yields in its lower half, B above
+    keep_low_t = fa.name == "A"  # A yields below the split, B above
     # ---- shared split plane from the mid-depth crossing line ---------------
-    mid = _crossing_line(fa, sa, fb, sb)
+    # Canonical line direction (A's normal crossed into B's) so BOTH
+    # plates parameterise the line identically - calling _crossing_line
+    # with the arguments swapped would negate the direction and make B
+    # clamp at the wrong end.
+    a_first = fa.name == "A"
+    if a_first:
+        mid = _crossing_line(fa, sa, fb, sb)
+    else:
+        mid = _crossing_line(fb, sb, fa, sa)
     if mid is None:
         return []  # parallel planes never cross
     p0_mid, line3_mid = mid
+    # The clips themselves are family-local: poly_self lives in the
+    # plate's own frame (fa, sa), poly_b in the other plate's frame
+    # (fb, sb) - only the line direction is canonicalised above.
     self_iv = _line_parameter_intervals(
         _clip_line_by_polygon(p0_mid, line3_mid, fa, sa, poly_self),
         p0_mid, line3_mid)
@@ -530,16 +544,18 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
         return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
     lo = min(o[0] for o in overlaps)
     hi = max(o[1] for o in overlaps)
-    # The split point in 3D, then its u-coordinate in this plate's own
-    # frame. Both families map it into their own frame, so both clamp at
-    # the same physical plane (u and v coincide for all reasonable
-    # parameter combinations - u is the world-z projection for both).
-    split3 = p0_mid + (lo + hi) / 2.0 * line3_mid
-    u_split = float((split3 - fa.origin(sa)) @ fa.u)
+    # The split parameter along the crossing line. The zeta shift of the
+    # band centre lines is perpendicular to the line (it lies in the
+    # span of the two plane normals), so this parameter marks the split
+    # plane for EVERY depth band, in both families' computations.
+    t_split = (lo + hi) / 2.0
 
     slots: list[Polygon] = []
     for zeta in (-thickness / 2.0, 0.0, thickness / 2.0):
-        crossing = _crossing_line(fa, sa + zeta, fb, sb)
+        if a_first:
+            crossing = _crossing_line(fa, sa + zeta, fb, sb)
+        else:
+            crossing = _crossing_line(fb, sb + zeta, fa, sa)
         if crossing is None:
             return []  # parallel planes never cross
         p0, line3 = crossing
@@ -548,56 +564,49 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
         # in _finish_plate, as in the through style.)
         segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
         for start3, end3 in segments:
+            # Segment endpoints with their line parameters, ordered so
+            # that t0 <= t1.
+            t0 = float((start3 - p0) @ line3)
+            t1 = float((end3 - p0) @ line3)
             start2 = fa.to_plane_2d(start3[None, :], sa)[0]
             end2 = fa.to_plane_2d(end3[None, :], sa)[0]
-            # Sort the endpoints by u so the clamping below is
-            # direction-agnostic.
-            if start2[0] > end2[0]:
+            if t0 > t1:
                 start2, end2 = end2, start2
-            u0, u1 = float(start2[0]), float(end2[0])
-            seg = end2 - start2
-            seg_u = u1 - u0
-            if seg_u < 1e-9:
-                # Band perpendicular to u (horizontal crossing line,
-                # only possible with strong tilts): the whole band sits
-                # at one height - keep or drop it as a whole.
-                if (u0 <= u_split) if keep_below else (u0 >= u_split):
-                    keep = (start2, end2)
-                else:
-                    continue
-            elif keep_below:
-                if u0 >= u_split:
+                t0, t1 = t1, t0
+            if t1 - t0 < 1e-9:
+                continue
+            # Clamp at the split plane: keep the t <= t_split part for A
+            # and the t >= t_split part for B. `clamped` records which
+            # endpoint was cut at the split (never overshoot that end).
+            clamped = None
+            if keep_low_t:
+                if t0 >= t_split:
                     continue  # entirely in the half A keeps - B yields
-                # Clamp the upper end exactly at the split plane (no
-                # overshoot: the mating web must meet it cleanly).
-                keep = (start2,
-                        start2 + min(1.0, (u_split - u0) / seg_u) * seg)
+                if t1 > t_split:
+                    frac = (t_split - t0) / (t1 - t0)
+                    end2 = start2 + frac * (end2 - start2)
+                    t1 = t_split
+                    clamped = "end"
             else:
-                if u1 <= u_split:
+                if t1 <= t_split:
                     continue  # entirely in the half B keeps - A yields
-                keep = (start2 + max(0.0, (u_split - u0) / seg_u) * seg,
-                        end2)
-            start2, end2 = keep
+                if t0 < t_split:
+                    frac = (t_split - t0) / (t1 - t0)
+                    start2 = start2 + frac * (end2 - start2)
+                    t0 = t_split
+                    clamped = "start"
             # Extend only the OUTER end(s) by the overshoot so a slot
             # ending at the other plate's material boundary cuts through
-            # cleanly (see SLOT_END_OVERSHOOT). The clamped end sits
-            # exactly on the split plane and must NOT be extended, so
-            # the mating webs meet it cleanly. A clamped segment is
-            # recognised by its split-plane endpoint (u == u_split up to
-            # rounding); a whole kept segment has both ends outer.
+            # cleanly (see SLOT_END_OVERSHOOT); the split-plane end was
+            # clamped exactly above.
             seg_len = float(np.linalg.norm(end2 - start2))
             if seg_len < 1e-9:
                 continue
             seg_dir = (end2 - start2) / seg_len
-            clamped_at_start = abs(start2[0] - u_split) < 1e-9
-            clamped_at_end = abs(end2[0] - u_split) < 1e-9
-            if clamped_at_start or clamped_at_end:
-                # Straddling segment, clamped at the split plane:
-                # overshoot only the opposite (outer) end.
-                if clamped_at_start:
-                    end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
-                else:
-                    start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
+            if clamped == "end":
+                start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
+            elif clamped == "start":
+                end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
             else:
                 # Whole segment on the outer side of the split: both
                 # ends are outer ends.
@@ -611,6 +620,8 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
             slots.extend(g for g in geoms
                          if isinstance(g, Polygon) and g.area > 1e-9)
     return slots
+
+
 
 
 # ---------------------------------------------------------------------------
