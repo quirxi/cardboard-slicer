@@ -84,6 +84,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
 | `--interlock-spacing` | Ebenen-Abstand pro Familie in mm, z. B. `25` oder `20,30` (zwei Werte = eine pro Familie) | `auto` |
 | `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
+| `--interlock-joints` | Kreuzungs-Stil: `half` = gestaffelte Halbtiefen-Nuten, die jede Kreuzung komplett füllen (Standard), `through` = klassische Durchgangsnuten mit kleiner Lücke je Kreuzung | `half` |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
@@ -202,16 +203,31 @@ sondern entlang **zweier Familien paralleler Ebenen** (Azimut
 `--interlock-angle` dazwischen, jede Familie kann mit `--interlock-tilt` aus
 der Vertikalen gekippt werden). Jede Ebene liefert ein flaches Plattenprofil;
 wo sich zwei Platten verschiedener Familien kreuzen und beide dort Material
-haben, bekommen **beide eine Durchgangsnut**. Bei einem rechten Kreuzungswinkel
-ist die Nut genau `Dicke` breit; bei schrägen Kreuzungen schert der Fußabdruck
+haben, bekommen beide eine passende Nut. Bei einem rechten Kreuzungswinkel
+ist die Nut rund `Dicke` breit; bei schrägen Kreuzungen schert der Fußabdruck
 der Geg platte durch die Platte, deshalb ist die Öffnung breiter
 (`Dicke · (1 + |cos α|) / sin α`, quer über die Materialdicke gemessen) –
 deshalb werden Winkel unter 15 Grad abgelehnt. Die Platten werden dann zu
 einem selbsttragenden Geflecht zusammengeschoben – das klassische Stecksystem
 von Dino-Puzzles und Flatpack-Möbeln.
 
+Zwei Kreuzungs-Stile existieren (`--interlock-joints`):
+
+- **`half` (Standard) – gestaffelte Halbtiefen-Nuten**: Familie A schneidet
+  ihre Nut nur durch die untere Hälfte der Kreuzungssäule, Familie B nur
+  durch die obere Hälfte – beide Hälften teilen dieselbe Teilungsebene in
+  der Mitte der Überlappung beider Platten. Jedes volle Steg der einen
+  Platte füllt dann exakt die Nut der anderen: die Kreuzungssäule ist
+  komplett gefüllt, mit flachem Flächenkontakt an der Teilungsebene –
+  keine leeren Lücken, keine Füllstücke, kein Leim. Die Platten werden
+  höhenversetzt montiert (siehe **Montage** unten).
+- **`through` – klassische Durchgangsnuten**: beide Platten werden an
+  jeder Kreuzung durchtrennt (klassische Kreuznut). Einfach und
+  symmetrisch, aber an jeder Kreuzung bleibt eine kleine t × t Lücke.
+
 Wie eine Kreuzung hält, von beiden Richtungen gesehen (jede Platte steht
-kantig in der Durchgangsnut der anderen Platte):
+kantig in der Nut der anderen Platte – bei Halbnuten in der eigenen Hälfte
+der Säule):
 
 ```
 Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
@@ -231,17 +247,25 @@ Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
   mehrere Komponenten auf einer Ebene, z. B. die beiden Wände eines Hohlkörpers).
   Die Tags sind die Labels auf dem Bogen und steuern die Montage – anders als
   im Stapel-Modus bleiben sie am fertigen Modell sichtbar.
-- **Montage**: Alle Platten schneiden, dann die B-Platten einzeln in die
-  A-Platten schieben; die Reihenfolge spielt keine Rolle.
+- **Montage**: Alle Platten schneiden, die A-Platten in Position lassen,
+  dann jede B-Platte **um etwa die halbe Kreuzungs-Überlappung abgesenkt**
+  (entlang der Kreuzungslinie – bei rechten Winkeln vertikal) einschieben
+  und wieder auf ihre Endposition anheben; die gestaffelten Halbnuten
+  greifen ineinander und jede Kreuzung ist gefüllt. Bei unsymmetrischen
+  Teilen kann eine Einschiebseite blockiert sein – die andere verwenden.
+  Mit `--interlock-joints through` ist kein Versatz nötig: die B-Platten
+  werden einzeln in die A-Platten geschoben; die Reihenfolge spielt
+  keine Rolle.
 - **Ebenen-Abstand**: `--interlock-spacing auto` leitet einen gleichmäßigen
   Abstand aus der Modellgröße ab, damit Nuten sich nicht verschmelzen;
   explizite Werte pro Familie (`25` oder `20,30`) überschreiben das.
   `--interlock-adaptive` verteilt die Ebenen beider Familien entlang der
   Oberflächenkrümmung neu (mit `FAKTOR` zum uniformen Raster hin gemischt).
-- **Inhärente Kreuzungslücke**: Weil beide Platten einer Kreuzung eine volle
-  Durchgangsnut tragen, bleibt an jeder Kreuzung eine kleine t × t Lücke –
-  bei Steckkonstruktionen aus einem einzigen Material normal; wo nötig
-  schließen Dübel oder Leim sie.
+- **Kreuzungslücke (nur bei Durchgangsnuten)**: Weil beide Platten einer
+  Kreuzung eine volle Durchgangsnut tragen, bleibt an jeder Kreuzung eine
+  kleine t × t Lücke – bei Steckkonstruktionen aus einem einzigen Material
+  normal; wo nötig schließen Dübel oder Leim sie. `half`-Nuten füllen die
+  Kreuzung stattdessen – es bleiben nur dünne Spiel- und Kerf-Lücken.
 - Nicht schneidbare Reste (winzige Splitter zwischen verschmolzenen Nutbändern)
   werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
   garantiert in beiden Platten genutet.
@@ -265,10 +289,11 @@ python3 slicer.py --reconstruct out --model check.stl
   einzige Quelle. `--thickness` überschreibt weiterhin den gespeicherten Wert
   (ein Hinweis nennt beide).
 - Jede Platte wird zurück auf ihre Ebene transformiert und extrudiert; die
-  boolesche Vereinigung aller Platten ergibt ein wasserdichtes Mesh. Die
-  Kreuzungsnuten lassen kleine Lücken, wo sich die Platten kreuzen – das
+  boolesche Vereinigung aller Platten ergibt ein wasserdichtes Mesh.
+  Durchgangsnuten lassen kleine Lücken, wo sich die Platten kreuzen – das
   rekonstruierte Volumen ist deshalb etwas kleiner als das Original (gewollt,
-  kein Fehler).
+  kein Fehler; Halbnuten füllen die Kreuzungen – es bleiben nur Spiel und
+  Kerf).
 - Funktioniert gleichermaßen mit SVG- und DXF-Dateien sowie mit
   `--single-parts`-Exporten.
 

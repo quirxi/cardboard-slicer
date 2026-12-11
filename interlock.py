@@ -1101,9 +1101,11 @@ def run(args) -> None:
     if joints == "half":
         print(_("Assembly: cut all plates, keep the A plates in place, then "
                 "slide each B plate into the A plates lowered by about half "
-                "the crossing overlap and lift it back to its final "
-                "position \u2013 the staggered half-slots fill every crossing "
-                "without glue."))
+                "the crossing overlap (along the crossing line \u2013 vertical "
+                "at right angles) and lift it back to its final position "
+                "\u2013 the staggered half-slots fill every crossing without "
+                "glue. If a plate is blocked from one side, slide it in "
+                "from the other."))
     else:
         print(_("Assembly: cut all plates, then slide the B plates one by one "
                 "into the A plates (the index order does not matter)."))

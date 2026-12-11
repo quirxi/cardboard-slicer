@@ -81,6 +81,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-tilt` | Tilt of each plate family out of the vertical, e.g. `10,-15` | `0,0` |
 | `--interlock-spacing` | Plane spacing per family in mm, e.g. `25` or `20,30` (two values = one per family) | `auto` |
 | `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
+| `--interlock-joints` | Crossing joint style: `half` = staggered half-depth slots that fill every crossing completely (default), `through` = classic through-slots that leave a small gap at each crossing | `half` |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
@@ -193,8 +194,8 @@ With `--interlock` the model is not sliced into horizontal layers but cut
 along **two families of parallel planes** (azimuth `--interlock-angle`
 between them, each family can lean out of the vertical with
 `--interlock-tilt`). Every plane produces a flat plate profile; where two
-plates of different families cross and both have material there, **both
-receive a through-slot**. At a right-angle crossing the slot is exactly
+plates of different families cross and both have material there, both
+receive a mating slot. At a right-angle crossing the slot is about
 `thickness` wide; at oblique crossings the mating plate's footprint shears
 through the plate, so the opening is wider (`thickness · (1 + |cos α|) /
 sin α`, measured across the material) – which is why angles below 15
@@ -202,8 +203,23 @@ degrees are rejected. The plates then slide together into a
 self-supporting weave – the classic slot-together system of dinosaur
 puzzles and flat-pack furniture.
 
+Two crossing joint styles exist (`--interlock-joints`):
+
+- **`half` (default) – staggered half-depth slots**: family A cuts its
+  slot only through the lower half of the crossing column, family B only
+  through the upper half – both halves share the same split plane in the
+  middle of the overlap of both plates' material. Each plate's solid web
+  then fills the other plate's slot exactly: the crossing column is
+  completely filled with flat face-to-face contact at the split plane –
+  no empty gaps, no filler pieces, no glue. The plates are assembled
+  staggered in height (see **Assembly** below).
+- **`through` – classic through-slots**: both plates are cut through at
+  every crossing (the classic cross-lap). Simple and symmetric, but a
+  small t × t gap remains at every crossing.
+
 How one crossing holds, seen from both directions (each plate stands
-edge-on inside the other plate's through-slot):
+edge-on inside the other plate's slot – with half joints in the mate's
+half of the column):
 
 ```
 view along the A planes:              view along the B planes:
@@ -223,17 +239,23 @@ view along the A planes:              view along the B planes:
   components on one plane, e.g. the two walls of a hollow body). The tags
   are the labels on the sheet and steer the assembly – unlike stacked mode
   they stay visible on the finished model.
-- **Assembly**: cut all plates, then slide the B plates one by one into the
-  A plates; the order does not matter.
+- **Assembly**: cut all plates, keep the A plates in place, then slide
+  each B plate in **lowered by about half the crossing overlap** (along
+  the crossing line – vertical at right angles) and lift it back to its
+  final position; the staggered half-slots engage and every crossing is
+  filled. Asymmetric parts may block one slide-in side – use the other.
+  With `--interlock-joints through` no stagger is needed: slide the B
+  plates one by one into the A plates, the order does not matter.
 - **Plane spacing**: `--interlock-spacing auto` derives an even spacing from
   the model size that keeps the slots from merging; explicit values per
   family (`25` or `20,30`) override it. `--interlock-adaptive` redistributes
   the planes of both families along the surface curvature (blended towards
   the uniform grid by `FACTOR`).
-- **Inherent crossing gap**: because both plates of a crossing carry a
-  full through-slot, a small t × t gap remains at every crossing – normal
-  for single-material slot-together constructions; dowels or glue close it
-  where it matters.
+- **Crossing gap (through joints only)**: because both plates of a
+  crossing carry a full through-slot, a small t × t gap remains at every
+  crossing – normal for single-material slot-together constructions;
+  dowels or glue close it where it matters. `half` joints fill the
+  crossing instead – only thin clearance and kerf gaps remain.
 - Un-cuttable debris (tiny slivers between merged slot bands) is dropped
   automatically with a console note; every crossing is guaranteed to be
   slotted in both plates.
@@ -256,9 +278,10 @@ python3 slicer.py --reconstruct out --model check.stl
   source of truth. `--thickness` still overrides the recorded value (a note
   shows both).
 - Every plate is back-transformed onto its plane and extruded; the boolean
-  union of all plates yields one watertight mesh. The crossing slots leave
+  union of all plates yields one watertight mesh. Through joints leave
   small gaps where the plates intersect, so the reconstructed volume is
-  slightly smaller than the original – by design, not an error.
+  slightly smaller than the original – by design, not an error (half
+  joints fill the crossings; only clearance and kerf remain).
 - Works with SVG and DXF sheets alike and with `--single-parts` exports.
 
 `tests/check_interlock_reconstruction.py MODEL` verifies the round trip
