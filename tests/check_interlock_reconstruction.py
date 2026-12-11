@@ -21,6 +21,7 @@ Usage:
     python3 tests/check_interlock_reconstruction.py MODEL \
         [--thickness 4] [--interlock-angle A] [--interlock-tilt T,T] \
         [--interlock-spacing auto|MM[,MM]] [--interlock-adaptive [FACTOR]] \
+        [--interlock-joints half|through] \
         [--kerf K] [--sheet-width W] [--sheet-height H] [--margin M] \
         [--format svg|dxf] [--single-parts]
 
@@ -64,6 +65,8 @@ def parse_args():
     p.add_argument("--interlock-spacing", type=str, default="auto")
     p.add_argument("--interlock-adaptive", type=float, nargs="?",
                    const=1.0, default=None)
+    p.add_argument("--interlock-joints", type=str, default="half",
+                   choices=["half", "through"])
     p.add_argument("--kerf", type=float, default=0.0)
     p.add_argument("--sheet-width", type=float, default=1200.0)
     p.add_argument("--sheet-height", type=float, default=600.0)
@@ -146,6 +149,7 @@ def main():
         "--interlock-angle", str(args.interlock_angle),
         "--interlock-tilt", args.interlock_tilt,
         "--interlock-spacing", args.interlock_spacing,
+        "--interlock-joints", args.interlock_joints,
         "--kerf", str(args.kerf),
         "--output-dir", str(out_dir),
         "--sheet-width", str(args.sheet_width),
@@ -168,7 +172,8 @@ def main():
     mesh = slicer.load_mesh(args.model, None, None)
     plan = interlock.build_plan(mesh, args.thickness, args.interlock_angle,
                                 tilts, args.interlock_spacing,
-                                args.interlock_adaptive)
+                                args.interlock_adaptive,
+                                args.interlock_joints)
     expected_parts = interlock.finish_plates(plan, args.kerf)
     if not expected_parts:
         fail("recomputed plan has no plates")

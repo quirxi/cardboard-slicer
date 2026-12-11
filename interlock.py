@@ -16,9 +16,22 @@ crossing plates matters for the joint: the intersection of two planes is
 always a straight line, so a slot is always a straight band - of width
 t / sin(dihedral) at a right-angle crossing, and wider for oblique
 crossings because the mating plate's footprint shears through the plate
-(see the slot-width comment in build_plan). Both plates get
-through-slots, so the plates complement each other in the weave (the
-classic cross-lap joint).
+(see the slot-width comment in build_plan).
+
+Two joint styles exist (--interlock-joints):
+
+* "through" - both plates get through-slots (the classic cross-lap
+  joint). Simple, but each crossing leaves an empty t x t column where
+  neither plate has material.
+* "half" (default) - staggered half-depth slots: family A cuts its slot
+  only through the LOWER half of the crossing column (its own web stays
+  in the upper half), family B only through the UPPER half (its web
+  stays below). Both halves are computed from the SAME split plane -
+  the middle of the overlap of both plates' material along the crossing
+  line - so A's web fills B's slot and vice versa and the crossing
+  column is completely filled with flat face-to-face contact at the
+  split plane. The plates are assembled staggered in height (see the
+  assembly hint in run()).
 
 Shared infrastructure (mesh loading, nesting, SVG/DXF export, colours)
 comes from slicer; only the names imported below are shared and every
@@ -355,10 +368,52 @@ def _slot_band_width(thickness: float, dihedral_deg: float) -> float:
     return thickness / math.sin(math.radians(dihedral_deg)) + SLOT_CLEARANCE
 
 
-def _crossing_slots(fa: Family, sa: float, poly_b: Polygon,
+def _line_parameter_intervals(segments: list[tuple[np.ndarray, np.ndarray]],
+                              p0: np.ndarray,
+                              line3: np.ndarray) -> list[tuple[float, float]]:
+    """Convert clipped 3D line segments into (t0, t1) intervals along the
+    line (p0, line3), with t0 <= t1."""
+    intervals = []
+    for s3, e3 in segments:
+        t0 = float((s3 - p0) @ line3)
+        t1 = float((e3 - p0) @ line3)
+        if abs(t1 - t0) > 1e-9:
+            intervals.append((min(t0, t1), max(t0, t1)))
+    return intervals
+
+
+def _interval_overlap(intervals_a: list[tuple[float, float]],
+                      intervals_b: list[tuple[float, float]],
+                      ) -> list[tuple[float, float]]:
+    """Parameter intervals covered by BOTH interval sets (may be empty)."""
+    overlaps = []
+    for a0, a1 in intervals_a:
+        for b0, b1 in intervals_b:
+            lo, hi = max(a0, b0), min(a1, b1)
+            if hi - lo > 1e-9:
+                overlaps.append((lo, hi))
+    return overlaps
+
+
+def _crossing_slots(fa: Family, sa: float, poly_self: Polygon,
+                    poly_b: Polygon,
                     fb: Family, sb: float, band_width: float,
-                    thickness: float) -> list[Polygon]:
-    """Slot polygons to cut into plate A where plate B's material crosses.
+                    thickness: float,
+                    joints: str = "half") -> list[Polygon]:
+    """Dispatcher for the two joint styles; see _through_slots and
+    _half_slots. `poly_self` is this plate's own profile (only needed
+    for half joints, to find the shared split plane)."""
+    if joints == "half":
+        return _half_slots(fa, sa, poly_self, poly_b, fb, sb,
+                           band_width, thickness)
+    return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
+
+
+def _through_slots(fa: Family, sa: float, poly_b: Polygon,
+                   fb: Family, sb: float, band_width: float,
+                   thickness: float) -> list[Polygon]:
+    """Through-slots: slot polygons to cut into plate A where plate B's
+    material crosses, through A's full material depth.
 
     The opening must let B's oblique plate pass through A's full
     thickness. B's footprint inside A shears with the depth: at material
@@ -412,6 +467,142 @@ def _crossing_slots(fa: Family, sa: float, poly_b: Polygon,
             end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
             if float(np.linalg.norm(end2 - start2)) < 1e-9:
                 continue
+            band = LineString([start2, end2]).buffer(
+                band_width / 2.0, cap_style=2, join_style=2)
+            if band.is_empty:
+                continue
+            geoms = band.geoms if hasattr(band, "geoms") else [band]
+            slots.extend(g for g in geoms
+                         if isinstance(g, Polygon) and g.area > 1e-9)
+    return slots
+
+
+def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
+                fb: Family, sb: float, band_width: float,
+                thickness: float) -> list[Polygon]:
+    """Staggered half-depth slots (the user's demo breakthrough).
+
+    Instead of cutting both plates through their whole depth at a
+    crossing (which leaves an empty t x t column), each plate yields in
+    only ONE half of the column: family A's slot is clamped to the LOWER
+    half (its own web stays above), family B's slot to the UPPER half
+    (its web stays below). The clamp plane is the middle of the OVERLAP
+    of both plates' material along the crossing line, computed from the
+    mid-depth (zeta = 0) crossing line clipped against BOTH polygons in
+    their own flat frames. Both plates run this identical, symmetric
+    computation, so both clamp at the exact same 3D plane: A's web
+    fills B's slot, B's web fills A's slot, and the two webs touch
+    face-to-face at the split plane. The result is a completely filled
+    crossing column with zero interpenetration.
+
+    Per sampled depth band the band segment (clipped against the other
+    plate's material, as in the through style) is trimmed in this
+    plate's own frame: endpoints are sorted by u (the in-plane "up"
+    axis), the segment is clamped exactly at u_split - no overshoot
+    there, so the mating webs meet cleanly - and the remaining outer
+    end(s) get the usual SLOT_END_OVERSHOOT so the slot cuts through
+    cleanly where the other plate's material ends.
+
+    A band segment that lies entirely in the half this plate keeps is
+    simply dropped: above the split plane family B always yields to A
+    and below it A always yields to B, so the two plates can never
+    collide inside a crossing, no matter how the clips shear with depth.
+    For several disjoint overlap intervals (non-convex plates) the
+    overall extent is split once - still collision-free and separable.
+    """
+    keep_below = fa.name == "A"  # A yields in its lower half, B above
+    # ---- shared split plane from the mid-depth crossing line ---------------
+    mid = _crossing_line(fa, sa, fb, sb)
+    if mid is None:
+        return []  # parallel planes never cross
+    p0_mid, line3_mid = mid
+    self_iv = _line_parameter_intervals(
+        _clip_line_by_polygon(p0_mid, line3_mid, fa, sa, poly_self),
+        p0_mid, line3_mid)
+    other_iv = _line_parameter_intervals(
+        _clip_line_by_polygon(p0_mid, line3_mid, fb, sb, poly_b),
+        p0_mid, line3_mid)
+    overlaps = _interval_overlap(self_iv, other_iv)
+    if not overlaps:
+        # The plates barely graze each other at mid depth - there is no
+        # column to split, so fall back to a through slot to keep the
+        # weave separable.
+        return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
+    lo = min(o[0] for o in overlaps)
+    hi = max(o[1] for o in overlaps)
+    # The split point in 3D, then its u-coordinate in this plate's own
+    # frame. Both families map it into their own frame, so both clamp at
+    # the same physical plane (u and v coincide for all reasonable
+    # parameter combinations - u is the world-z projection for both).
+    split3 = p0_mid + (lo + hi) / 2.0 * line3_mid
+    u_split = float((split3 - fa.origin(sa)) @ fa.u)
+
+    slots: list[Polygon] = []
+    for zeta in (-thickness / 2.0, 0.0, thickness / 2.0):
+        crossing = _crossing_line(fa, sa + zeta, fb, sb)
+        if crossing is None:
+            return []  # parallel planes never cross
+        p0, line3 = crossing
+        # Where does the band cross the OTHER plate's material? (The
+        # band is trimmed to this plate's own profile by the difference
+        # in _finish_plate, as in the through style.)
+        segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
+        for start3, end3 in segments:
+            start2 = fa.to_plane_2d(start3[None, :], sa)[0]
+            end2 = fa.to_plane_2d(end3[None, :], sa)[0]
+            # Sort the endpoints by u so the clamping below is
+            # direction-agnostic.
+            if start2[0] > end2[0]:
+                start2, end2 = end2, start2
+            u0, u1 = float(start2[0]), float(end2[0])
+            seg = end2 - start2
+            seg_u = u1 - u0
+            if seg_u < 1e-9:
+                # Band perpendicular to u (horizontal crossing line,
+                # only possible with strong tilts): the whole band sits
+                # at one height - keep or drop it as a whole.
+                if (u0 <= u_split) if keep_below else (u0 >= u_split):
+                    keep = (start2, end2)
+                else:
+                    continue
+            elif keep_below:
+                if u0 >= u_split:
+                    continue  # entirely in the half A keeps - B yields
+                # Clamp the upper end exactly at the split plane (no
+                # overshoot: the mating web must meet it cleanly).
+                keep = (start2,
+                        start2 + min(1.0, (u_split - u0) / seg_u) * seg)
+            else:
+                if u1 <= u_split:
+                    continue  # entirely in the half B keeps - A yields
+                keep = (start2 + max(0.0, (u_split - u0) / seg_u) * seg,
+                        end2)
+            start2, end2 = keep
+            # Extend only the OUTER end(s) by the overshoot so a slot
+            # ending at the other plate's material boundary cuts through
+            # cleanly (see SLOT_END_OVERSHOOT). The clamped end sits
+            # exactly on the split plane and must NOT be extended, so
+            # the mating webs meet it cleanly. A clamped segment is
+            # recognised by its split-plane endpoint (u == u_split up to
+            # rounding); a whole kept segment has both ends outer.
+            seg_len = float(np.linalg.norm(end2 - start2))
+            if seg_len < 1e-9:
+                continue
+            seg_dir = (end2 - start2) / seg_len
+            clamped_at_start = abs(start2[0] - u_split) < 1e-9
+            clamped_at_end = abs(end2[0] - u_split) < 1e-9
+            if clamped_at_start or clamped_at_end:
+                # Straddling segment, clamped at the split plane:
+                # overshoot only the opposite (outer) end.
+                if clamped_at_start:
+                    end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
+                else:
+                    start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
+            else:
+                # Whole segment on the outer side of the split: both
+                # ends are outer ends.
+                start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
+                end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
             band = LineString([start2, end2]).buffer(
                 band_width / 2.0, cap_style=2, join_style=2)
             if band.is_empty:
@@ -520,20 +711,24 @@ class InterlockPlan:
     dihedral_deg: float
     slot_width: float
     spacing_desc: str
+    joints: str
     plates: list[PlatePlan]
     centre: np.ndarray
 
 
 def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
                tilts: list[float], spacing_text: str,
-               adaptive_factor: float | None) -> InterlockPlan:
+               adaptive_factor: float | None,
+               joints: str = "half") -> InterlockPlan:
     """Compute families, plane offsets, cross sections and crossing slots.
 
     This is the pure geometry pipeline of the interlock mode, separated
     from the CLI layer so tests can recompute the exact plan of a run:
     `spacing_text` is the raw --interlock-spacing value ('auto' or mm
     values), `adaptive_factor` the --interlock-adaptive value (None or
-    0..1). Prints the spacing/adaptive warnings to stderr."""
+    0..1) and `joints` the joint style ('half' - the default, staggered
+    half-depth slots - or 'through'). Prints the spacing/adaptive
+    warnings to stderr."""
     t = thickness
     centre = mesh.bounds.mean(axis=0)
     family_a = Family("A", _family_normal(0.0, tilts[0]), centre)
@@ -623,11 +818,13 @@ def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
         others = [(f, s, p) for (f, s, p) in profiles if f is not fam_self]
         slots: list[Polygon] = []
         for fam_other, s_other, profile_other in others:
-            slots.extend(_crossing_slots(fam_self, s_self, profile_other,
-                                         fam_other, s_other, band_width, t))
+            slots.extend(_crossing_slots(fam_self, s_self, profile,
+                                         profile_other,
+                                         fam_other, s_other, band_width, t,
+                                         joints))
         plates.append(PlatePlan(fam_self, s_self, profile, slots))
     return InterlockPlan(family_a, family_b, dihedral, slot_width,
-                         spacing_desc, plates, centre)
+                         spacing_desc, joints, plates, centre)
 
 
 def finish_plates(plan: InterlockPlan, kerf: float) -> list[Part]:
@@ -829,9 +1026,14 @@ def reconstruct_run(args, model_out: Path, meta: dict) -> None:
         d=mesh.bounds[1][1] - mesh.bounds[0][1],
         h=mesh.bounds[1][2] - mesh.bounds[0][2],
         f=model_out))
-    print(_("Note: the crossing slots leave small gaps where the plates "
-            "intersect \u2013 the reconstructed volume is slightly smaller "
-            "than the original."), file=sys.stderr)
+    if meta.get("joints", "through") == "through":
+        print(_("Note: the crossing slots leave small gaps where the plates "
+                "intersect \u2013 the reconstructed volume is slightly smaller "
+                "than the original."), file=sys.stderr)
+    else:
+        print(_("Note: the staggered half-slots fill the crossings \u2013 only "
+                "thin clearance and kerf gaps remain where the plates "
+                "meet."), file=sys.stderr)
     kerf = slicer._sheet_kerf(paths)
     if kerf > 0:
         print(
@@ -860,6 +1062,7 @@ def _meta_json(plan: InterlockPlan, thickness: float, angle: float,
         "thickness": thickness,
         "angle": angle,
         "tilts": tilts,
+        "joints": plan.joints,
         "centre": [float(c) for c in plan.centre],
     })
 
@@ -901,9 +1104,10 @@ def run(args) -> None:
                     "on the sheet.").format(b=beta), file=sys.stderr)
 
     # ---- geometry: families, spacing, sections, crossing slots --------------
+    joints = getattr(args, "interlock_joints", "half")
     mesh = load_mesh(args.input, args.scale, args.height)
     plan = build_plan(mesh, t, angle, tilts, args.interlock_spacing,
-                      args.interlock_adaptive)
+                      args.interlock_adaptive, joints)
     slot_total = sum(len(p.slots) for p in plan.plates)
 
     # ---- finished parts with identification tags ------------------------------
@@ -920,8 +1124,15 @@ def run(args) -> None:
         offsets = ", ".join(f"{s:.1f}" for s in fam.offsets)
         print(_("  family {f}: plane offsets {o} mm").format(
             f=fam.name, o=offsets))
-    print(_("Assembly: cut all plates, then slide the B plates one by one "
-            "into the A plates (the index order does not matter)."))
+    if joints == "half":
+        print(_("Assembly: cut all plates, keep the A plates in place, then "
+                "slide each B plate into the A plates lowered by about half "
+                "the crossing overlap and lift it back to its final "
+                "position \u2013 the staggered half-slots fill every crossing "
+                "without glue."))
+    else:
+        print(_("Assembly: cut all plates, then slide the B plates one by one "
+                "into the A plates (the index order does not matter)."))
 
     # ---- labels (planned before nesting, in plate coordinates) ----------------
     # Interlock plates are identified by their tag (A01, B02, ...) - the
@@ -975,8 +1186,8 @@ def run(args) -> None:
 
     workers = args.workers or max(1, (os.cpu_count() or 2) - 2)
     if workers <= 1:
-        sheets = [slicer.nest(parts, args.sheet_width, args.sheet_height,
-                              args.margin, rotate=True)]
+        sheets = slicer.nest(parts, args.sheet_width, args.sheet_height,
+                             args.margin, rotate=True)
     else:
         sheets = nest_parallel(parts, args.sheet_width, args.sheet_height,
                                args.margin, workers)
