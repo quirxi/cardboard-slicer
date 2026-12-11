@@ -50,7 +50,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from shapely.affinity import rotate, translate
+from shapely.affinity import affine_transform, rotate, translate
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.validation import make_valid
@@ -68,13 +68,6 @@ _ = gettext.NullTranslations().gettext  # replaced by _setup_lang()
 # with a perfect (kerf 0) cut. Real cuts should pass --kerf, which widens
 # the slots further by half the beam width on each side.
 SLOT_CLEARANCE = 0.25
-# Slot segments are extended by this overshoot past the ends of the other
-# plate's material. When that material ends exactly at the plate edge (the
-# usual case for full-width crossings), an exact clip would leave a
-# zero-width bridge in the difference and a self-intersecting contour after
-# coordinate rounding; the tiny overshoot makes the slot cut through
-# cleanly. 0.05 mm is far below the laser kerf - physically invisible.
-SLOT_END_OVERSHOOT = 0.05
 
 # Minimum distance between two planes of one family: adjacent crossings
 # must not merge their slots, or a plate gets cut in two.
@@ -409,6 +402,76 @@ def _crossing_slots(fa: Family, sa: float, poly_self: Polygon,
     return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
 
 
+def _swept_polygon(poly: Polygon,
+                   half_vec: tuple[float, float]) -> Polygon:
+    """Minkowski sum of `poly` with the segment [-half_vec, +half_vec].
+
+    The other plate's slab spans half a thickness to each side of its
+    mid-plane; projected into this plate's flat sheet that span becomes
+    a straight segment, and the region the slab can occupy is the
+    polygon swept along it. The exact swept region is the union of the
+    two extreme translates plus, for every boundary edge, the convex
+    hull of the edge translated to both segment ends: any point of the
+    swept region corresponds to a polygon point on its boundary (the
+    edge quads) or at a segment end (the extreme translates). This also
+    stays exact when the affine map degenerates (right dihedral angle)
+    and the mapped polygon collapses to a segment.
+    """
+    ax, ay = -half_vec[0], -half_vec[1]
+    bx, by = half_vec[0], half_vec[1]
+    parts: list = [translate(poly, xoff=ax, yoff=ay),
+                   translate(poly, xoff=bx, yoff=by)]
+    for ring in [poly.exterior, *poly.interiors]:
+        coords = list(ring.coords)
+        for p1, p2 in zip(coords[:-1], coords[1:]):
+            quad = Polygon([(p1[0] + ax, p1[1] + ay),
+                            (p2[0] + ax, p2[1] + ay),
+                            (p2[0] + bx, p2[1] + by),
+                            (p1[0] + bx, p1[1] + by)]).convex_hull
+            parts.append(quad)
+    return unary_union(parts)
+
+
+def _slab_shadow(fa: Family, sa: float, poly_b: Polygon,
+                 fb: Family, sb: float, thickness: float) -> Polygon:
+    """Shadow of plate B's slab, projected into A's flat frame along A's
+    normal.
+
+    A point q in A's 2D frame lies in the shadow exactly when the line
+    {q + zeta * n_A} hits B's slab (B's profile extruded half a
+    thickness to each side of B's mid-plane) - precisely the region
+    where A must yield so B's material can pass. The shadow is the
+    affine image of B's profile in A's frame (a point at B-frame (x, y)
+    maps to its projections on A's u/v axes) swept along the projection
+    of B's normal, i.e. the Minkowski sum with the segment
+    +-(thickness / 2) * (n_B . (u_A, v_A)). Both the map and the sweep
+    are exact for every dihedral angle.
+    """
+    o_a = fa.origin(sa)
+    o_b = fb.origin(sb)
+    # shapely's affine matrix is [a, b, c, d, xoff, yoff] with
+    # x' = a*x + b*y + xoff, y' = c*x + d*y + yoff.
+    mat = [float(fb.u @ fa.u), float(fb.v @ fa.u),
+           float(fb.u @ fa.v), float(fb.v @ fa.v),
+           float((o_b - o_a) @ fa.u), float((o_b - o_a) @ fa.v)]
+    mapped = affine_transform(poly_b, mat)
+    half_vec = (thickness / 2.0 * float(fb.normal @ fa.u),
+                thickness / 2.0 * float(fb.normal @ fa.v))
+    return _swept_polygon(mapped, half_vec)
+
+
+def _grown_shadow_polygons(shadow, clearance: float) -> list[Polygon]:
+    """Buffer the slab shadow by the assembly clearance and return its
+    polygon pieces. The buffer replaces the old SLOT_END_OVERSHOOT: the
+    slot now ends exactly at the other plate's material extent (which
+    the sweep already covers, including its oblique shear) plus
+    clearance, so the cut separates cleanly without pinching."""
+    grown = shadow.buffer(clearance, join_style=2)
+    geoms = grown.geoms if hasattr(grown, "geoms") else [grown]
+    return [g for g in geoms
+            if isinstance(g, Polygon) and not g.is_empty and g.area > 1e-9]
+
+
 def _through_slots(fa: Family, sa: float, poly_b: Polygon,
                    fb: Family, sb: float, band_width: float,
                    thickness: float) -> list[Polygon]:
@@ -416,65 +479,20 @@ def _through_slots(fa: Family, sa: float, poly_b: Polygon,
     material crosses, through A's full material depth.
 
     The opening must let B's oblique plate pass through A's full
-    thickness. B's footprint inside A shears with the depth: at material
-    depth zeta along A's normal the band centre sits on the intersection
-    line of A's plane at offset sa + zeta with B's MID-plane, and its
-    centre shifts by -zeta * cos(d) / sin(d). The exact opening is
-    therefore the union of parallel bands over zeta in [-t/2, t/2] -
-    three sample depths (bottom, middle, top) cover it, because every
-    quantity involved is linear in zeta, so the intermediate bands lie
-    inside the union of the extreme ones. Clipping each band's centre
-    line against B's polygon in B's own frame (where B is flat) is
-    geometrically exact and handles the sheared end caps automatically.
-    Returns the slot polygons - possibly several per depth, e.g. where a
-    line enters and leaves a non-convex plate more than once."""
-    slots: list[Polygon] = []
-    for zeta in (-thickness / 2.0, 0.0, thickness / 2.0):
-        crossing = _crossing_line(fa, sa + zeta, fb, sb)
-        if crossing is None:
-            return []  # parallel planes never cross
-        p0, line3 = crossing
-        # Where does the line cross B's material? Clip in B's frame, where
-        # B's polygon is a flat 2D shape.
-        segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
-        if not segments:
-            continue
-        # The line direction in A's 2D frame (unit length - line3 is unit
-        # and lies fully in A's plane, so the projection preserves its
-        # length).
-        dir_2d = np.array([line3 @ fa.u, line3 @ fa.v])
-        dir_norm = np.linalg.norm(dir_2d)
-        if dir_norm < 1e-12:
-            continue
-        dir_2d /= dir_norm
-        for start3, end3 in segments:
-            # Segment endpoints back into A's 2D frame; the flat-capped
-            # buffer around the segment is the slot band (ends exactly
-            # where B's material ends). The band is later trimmed to A's
-            # profile by the difference in _finish_plate, so any overshoot
-            # beyond A is fine.
-            start2 = fa.to_plane_2d(start3[None, :], sa)[0]
-            end2 = fa.to_plane_2d(end3[None, :], sa)[0]
-            # Extend both ends by the overshoot so a slot whose end
-            # coincides with the plate edge cuts through cleanly instead
-            # of pinching (see SLOT_END_OVERSHOOT).
-            seg_dir = end2 - start2
-            seg_len = float(np.linalg.norm(seg_dir))
-            if seg_len < 1e-9:
-                continue
-            seg_dir /= seg_len
-            start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
-            end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
-            if float(np.linalg.norm(end2 - start2)) < 1e-9:
-                continue
-            band = LineString([start2, end2]).buffer(
-                band_width / 2.0, cap_style=2, join_style=2)
-            if band.is_empty:
-                continue
-            geoms = band.geoms if hasattr(band, "geoms") else [band]
-            slots.extend(g for g in geoms
-                         if isinstance(g, Polygon) and g.area > 1e-9)
-    return slots
+    thickness, so it is exactly the shadow of B's slab projected into
+    A's flat frame along A's normal (see _slab_shadow) - B's footprint
+    shears with the depth and the swept polygon covers that shear
+    exactly, including at the profile ends where a sampled band would
+    leave uncovered slivers. `band_width` is kept in the signature for
+    the callers; the opening width now follows from the sweep plus the
+    SLOT_CLEARANCE buffer (it equals the t * (1 + |cos d|) / sin(d)
+    opening the band union approximated). Returns the slot polygons -
+    possibly several, e.g. where the shadow splits around a non-convex
+    profile."""
+    shadow = _slab_shadow(fa, sa, poly_b, fb, sb, thickness)
+    if shadow.is_empty:
+        return []
+    return _grown_shadow_polygons(shadow, SLOT_CLEARANCE / 2.0)
 
 
 def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
@@ -496,22 +514,15 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
     split plane. The result is a completely filled crossing column with
     zero interpenetration.
 
-    Per sampled depth band the band segment (clipped against the other
-    plate's material, as in the through style) is clamped by its
-    parameter along the crossing line: the zeta shift of the band's
-    centre line is perpendicular to the line, so the split parameter is
-    the SAME for all three bands and the clamp cuts every band exactly
-    on the shared split plane. The clamped end gets no overshoot (the
-    mating web must meet it cleanly); the remaining outer end(s) get
-    the usual SLOT_END_OVERSHOOT so the slot cuts through cleanly where
-    the other plate's material ends.
-
-    A band segment that lies entirely in the half this plate keeps is
-    simply dropped: above the split plane family B always yields to A
-    and below it A always yields to B, so the two plates can never
-    collide inside a crossing, no matter how the clips shear with depth.
-    For several disjoint overlap intervals (non-convex plates) the
-    overall extent is split once - still collision-free and separable.
+    The yielded half is exactly the other plate's slab shadow (see
+    _slab_shadow) intersected with this plate's half of the split
+    plane. The split plane appears in the flat frame as a straight line
+    (t is constant along the plate normal because line3 is perpendicular
+    to it), so the intersection with a half-space polygon is exact and
+    the split faces of both plates coincide - no sampled-band ends, no
+    overshoot at the split, no uncovered slivers at oblique profile
+    edges. A grazing crossing without overlap falls back to a through
+    slot to keep the weave separable.
     """
     keep_low_t = fa.name == "A"  # A yields below the split, B above
     # ---- shared split plane from the mid-depth crossing line ---------------
@@ -544,85 +555,39 @@ def _half_slots(fa: Family, sa: float, poly_self: Polygon, poly_b: Polygon,
         return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
     lo = min(o[0] for o in overlaps)
     hi = max(o[1] for o in overlaps)
-    # The split parameter along the crossing line. The zeta shift of the
-    # band centre lines is perpendicular to the line (it lies in the
-    # span of the two plane normals), so this parameter marks the split
-    # plane for EVERY depth band, in both families' computations.
     t_split = (lo + hi) / 2.0
 
-    slots: list[Polygon] = []
-    for zeta in (-thickness / 2.0, 0.0, thickness / 2.0):
-        if a_first:
-            crossing = _crossing_line(fa, sa + zeta, fb, sb)
-        else:
-            crossing = _crossing_line(fb, sb + zeta, fa, sa)
-        if crossing is None:
-            return []  # parallel planes never cross
-        p0, line3 = crossing
-        # Where does the band cross the OTHER plate's material? (The
-        # band is trimmed to this plate's own profile by the difference
-        # in _finish_plate, as in the through style.)
-        segments = _clip_line_by_polygon(p0, line3, fb, sb, poly_b)
-        for start3, end3 in segments:
-            # Segment endpoints with their line parameters, ordered so
-            # that t0 <= t1.
-            t0 = float((start3 - p0) @ line3)
-            t1 = float((end3 - p0) @ line3)
-            start2 = fa.to_plane_2d(start3[None, :], sa)[0]
-            end2 = fa.to_plane_2d(end3[None, :], sa)[0]
-            if t0 > t1:
-                start2, end2 = end2, start2
-                t0, t1 = t1, t0
-            if t1 - t0 < 1e-9:
-                continue
-            # Clamp at the split plane: keep the t <= t_split part for A
-            # and the t >= t_split part for B. `clamped` records which
-            # endpoint was cut at the split (never overshoot that end).
-            clamped = None
-            if keep_low_t:
-                if t0 >= t_split:
-                    continue  # entirely in the half A keeps - B yields
-                if t1 > t_split:
-                    frac = (t_split - t0) / (t1 - t0)
-                    end2 = start2 + frac * (end2 - start2)
-                    t1 = t_split
-                    clamped = "end"
-            else:
-                if t1 <= t_split:
-                    continue  # entirely in the half B keeps - A yields
-                if t0 < t_split:
-                    frac = (t_split - t0) / (t1 - t0)
-                    start2 = start2 + frac * (end2 - start2)
-                    t0 = t_split
-                    clamped = "start"
-            # Extend only the OUTER end(s) by the overshoot so a slot
-            # ending at the other plate's material boundary cuts through
-            # cleanly (see SLOT_END_OVERSHOOT); the split-plane end was
-            # clamped exactly above.
-            seg_len = float(np.linalg.norm(end2 - start2))
-            if seg_len < 1e-9:
-                continue
-            seg_dir = (end2 - start2) / seg_len
-            if clamped == "end":
-                start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
-            elif clamped == "start":
-                end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
-            else:
-                # Whole segment on the outer side of the split: both
-                # ends are outer ends.
-                start2 = start2 - seg_dir * SLOT_END_OVERSHOOT
-                end2 = end2 + seg_dir * SLOT_END_OVERSHOOT
-            band = LineString([start2, end2]).buffer(
-                band_width / 2.0, cap_style=2, join_style=2)
-            if band.is_empty:
-                continue
-            geoms = band.geoms if hasattr(band, "geoms") else [band]
-            slots.extend(g for g in geoms
-                         if isinstance(g, Polygon) and g.area > 1e-9)
-    return slots
+    shadow = _slab_shadow(fa, sa, poly_b, fb, sb, thickness)
+    if shadow.is_empty:
+        return []
+    grown = shadow.buffer(SLOT_CLEARANCE / 2.0, join_style=2)
 
-
-
+    # ---- split half-plane in this plate's flat frame -----------------------
+    # t(q) = (origin + q_u * u + q_v * v - p0) . line3 is affine in q and
+    # constant along the plate normal (line3 is perpendicular to it), so
+    # the split plane {t = t_split} is the straight line through the 2D
+    # image of the split point with gradient (u . line3, v . line3).
+    grad = np.array([float(line3_mid @ fa.u), float(line3_mid @ fa.v)])
+    grad_norm = float(np.linalg.norm(grad))
+    if grad_norm < 1e-12:
+        # The crossing line projects to a point - degenerate geometry.
+        return _through_slots(fa, sa, poly_b, fb, sb, band_width, thickness)
+    grad /= grad_norm
+    split3 = p0_mid + t_split * line3_mid
+    qs = fa.to_plane_2d(split3[None, :], sa)[0]
+    perp = np.array([-grad[1], grad[0]])
+    scale = float(np.abs(np.asarray(grown.bounds)).max()) + abs(t_split) + 10.0
+    # A keeps the t <= t_split half (towards -grad), B the t >= half.
+    sign = -1.0 if keep_low_t else 1.0
+    kept = qs + sign * scale * grad
+    half_space = Polygon([kept + scale * perp, kept - scale * perp,
+                          qs - scale * perp, qs + scale * perp])
+    region = grown.intersection(half_space)
+    if region.is_empty:
+        return []
+    geoms = region.geoms if hasattr(region, "geoms") else [region]
+    return [g for g in geoms
+            if isinstance(g, Polygon) and not g.is_empty and g.area > 1e-9]
 
 # ---------------------------------------------------------------------------
 # Kerf-compensated finished plates
@@ -756,14 +721,12 @@ def build_plan(mesh: trimesh.Trimesh, thickness: float, angle_deg: float,
                                     w=t * (1 + abs(math.cos(
                                         math.radians(dihedral)))) / sin_d,
                                     t=t))
-    # Slot geometry: each individual band through the material is
-    # t / sin(dihedral) wide, but the mating plate's footprint SHEARS
-    # through the plate at oblique angles, so the full opening - the
-    # union of the bands over the material depth - is wider:
+    # Slot geometry: the mating plate's footprint SHEARS through the
+    # plate at oblique angles, so the full opening - the other plate's
+    # slab shadow (see _slab_shadow) - is wider than one band:
     # t * (1 + |cos d|) / sin(d) (exactly t at a 90-degree crossing).
-    # _crossing_slots builds that opening as the union of three sampled
-    # bands; `slot_width` below is the effective opening width, used for
-    # the spacing guards and the summary output.
+    # `slot_width` below is that effective opening width, used for the
+    # spacing guards and the summary output.
     band_width = _slot_band_width(t, dihedral)
     slot_width = (t * (1.0 + abs(math.cos(math.radians(dihedral)))) / sin_d
                   + SLOT_CLEARANCE)
