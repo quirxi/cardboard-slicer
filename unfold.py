@@ -523,8 +523,11 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             seg = net.transform(fid, loc)
             seg_t = (tuple(seg[0]), tuple(seg[1]))
             segs[fid] = seg_t
+            # 2.5 mm from the edge: the 3 mm number is drawn centred on
+            # its position, so its inner edge stays ~1 mm clear of the
+            # cut line (1.5 mm put half of the digits ON the line)
             text_pos = _text_position(net.polys[fid], seg_t,
-                                      offset=1.5)
+                                      offset=2.5)
             net.edge_numbers.append((fid, seg_t, number, text_pos))
         # the tab goes on one deterministic side (lower facet id)
         fid = min(ida, idb)
