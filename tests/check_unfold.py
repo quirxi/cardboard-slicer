@@ -30,6 +30,13 @@ pipeline in-process and audits the geometry:
    0.5 % of the net area a warning is printed (closed, strongly curved
    surfaces such as tubes cannot flatten without overlap; avoiding
    that with additional cuts is future work).
+7. Reconstruct round trip: the CLI run's unfold-meta.json is folded
+   back with the real `--reconstruct` command and the resulting model
+   is compared against the input (volume, surface area, sampled
+   surface distance). Models without merged-facet bow must match
+   closely; bowed merges accumulate drift while folding, so for those
+   the distance is reported with a hint to --unfold-no-merge instead
+   of failing.
 
 Usage:
     python3 tests/check_unfold.py MODEL [--unfold-no-merge] [--scale S]
@@ -110,7 +117,64 @@ def run_cli(model: Path, args, out_dir: Path) -> None:
     print(f"CLI: {len(svgs)} sheet(s) written")
 
 
-def verify(mesh, args) -> None:
+def run_reconstruct(out_dir: Path) -> Path:
+    """Fold the CLI output back with the real --reconstruct command."""
+    cmd = [sys.executable, str(Path(__file__).resolve().parent.parent
+                               / "slicer.py"),
+           "--reconstruct", str(out_dir)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        fail(f"reconstruct CLI failed ({proc.returncode}):\n"
+             f"{proc.stdout}\n{proc.stderr}")
+    model = out_dir / "reconstructed.stl"
+    if not model.exists():
+        fail("reconstruct CLI wrote no reconstructed.stl")
+    return model
+
+
+def verify_reconstruct(orig, rec_path: Path, max_bow: float,
+                       scale: float) -> None:
+    """Compare the reconstructed model against the original mesh.
+
+    Volume and surface area must match to 0.1 % for every model. The
+    sampled surface distance must stay below 0.05 mm unless the facets
+    bow noticeably off their planes (coplanar merging on curved
+    surfaces): the fold-back integrates that bow, so the drift scales
+    with it and --unfold-no-merge is the exact alternative - report
+    instead of fail there.
+    """
+    import trimesh
+    from trimesh.proximity import ProximityQuery
+
+    rec = trimesh.load(rec_path)
+    vol_rel = (abs(rec.volume - orig.volume)
+               / max(abs(orig.volume), 1e-9))
+    area_rel = abs(rec.area - orig.area) / max(orig.area, 1e-9)
+    if vol_rel > 1e-3:
+        fail(f"reconstructed volume {rec.volume:.1f} differs from the "
+             f"original {orig.volume:.1f} (relative {vol_rel:.2e} > 1e-3)")
+    if area_rel > 1e-3:
+        fail(f"reconstructed area {rec.area:.1f} differs from the "
+             f"original {orig.area:.1f} (relative {area_rel:.2e} > 1e-3)")
+    n = 3000
+    po = orig.sample(n, seed=1) if len(orig.faces) else orig.vertices
+    pr = rec.sample(n, seed=1) if len(rec.faces) else rec.vertices
+    dist = max(float(np.abs(ProximityQuery(rec).signed_distance(po)).max()),
+               float(np.abs(ProximityQuery(orig).signed_distance(pr)).max()))
+    bowed = max_bow > 0.25          # merged facets bow off their planes
+    if not bowed and dist > 0.05:
+        fail(f"reconstructed surface deviates by {dist:.4f} mm "
+             f"(> 0.05 mm)")
+    note = (" (report-only: merged facets bow up to "
+            f"{max_bow:.2f} mm off their planes and the fold-back "
+            "integrates that bow - use --unfold-no-merge for an exact "
+            "reconstruction)") if bowed else ""
+    print(f"Reconstruct round trip: volume rel {vol_rel:.2e}, area rel "
+          f"{area_rel:.2e}, surface distance {dist:.4f} mm, watertight "
+          f"{bool(rec.is_watertight)}{note}")
+
+
+def verify(mesh, args) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
     facets, nets, folds, cuts, face2facet = unfold.unfold_mesh(
@@ -316,16 +380,21 @@ def verify(mesh, args) -> None:
         if net.overlap > 0.005 * max(area, 1e-12):
             print(f"WARNING: net self-overlap {net.overlap:.1f} mm^2 = "
                   f"{100 * net.overlap / area:.1f} % of the net area")
+    return max_bow
 
 
 def main() -> int:
     args = parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        run_cli(args.model, args, Path(tmp))
-    mesh = slicer.load_mesh(str(args.model), args.scale, args.height)
-    if not isinstance(mesh, slicer.trimesh.Trimesh):
-        fail("input is not a mesh")
-    verify(mesh, args)
+        out_dir = Path(tmp)
+        run_cli(args.model, args, out_dir)
+        mesh = slicer.load_mesh(str(args.model), args.scale, args.height)
+        if not isinstance(mesh, slicer.trimesh.Trimesh):
+            fail("input is not a mesh")
+        max_bow = verify(mesh, args)
+        rec_path = run_reconstruct(out_dir)
+        verify_reconstruct(mesh, rec_path, max_bow,
+                           float(max(mesh.extents.max(), 1.0)))
     print("check_unfold: PASS")
     return 0
 
