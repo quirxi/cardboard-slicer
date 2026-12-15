@@ -2294,6 +2294,14 @@ def build_parser() -> argparse.ArgumentParser:
                                "of (usually vertical) plates that weave "
                                "together, instead of horizontal stacked "
                                "layers"))
+    parser.add_argument("--unfold", action="store_true",
+                        help=_("Unfold a low-poly mesh into a foldable 2D net "
+                               "(papercraft style) instead of slicing it into "
+                               "layers"))
+    parser.add_argument("--unfold-no-merge", action="store_true",
+                        help=_("--unfold: keep every triangle as its own "
+                               "facet instead of merging coplanar neighbours "
+                               "into larger pieces"))
     parser.add_argument("--interlock-angle", type=float, default=90.0,
                         metavar=_("DEG"),
                         help=_("Azimuth angle between the two plate families "
@@ -2398,6 +2406,14 @@ def main(argv=None):
         # keeps the stacked-mode startup free of the extra module.
         import interlock
         interlock.run(args)
+        return
+    if args.unfold:
+        if args.interlock:
+            raise SystemExit(
+                _("--unfold cannot be combined with --interlock."))
+        # Imported lazily for the same reason as interlock above.
+        import unfold
+        unfold.run(args)
         return
     if not args.input:
         raise SystemExit(
