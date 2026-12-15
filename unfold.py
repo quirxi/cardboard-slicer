@@ -925,6 +925,7 @@ def run(args) -> None:
     sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
                          args.margin)
     formats = args.format if isinstance(args.format, list) else [args.format]
+    n_files = 0
     for k, sheet_nets in enumerate(sheets, start=1):
         for fmt in formats:
             out = args.output_dir / f"unfold-{k:02d}.{fmt}"
@@ -934,9 +935,13 @@ def run(args) -> None:
             else:
                 export_dxf(out, sheet_nets, args.sheet_width,
                            args.sheet_height)
+            n_files += 1
             print(f"Sheet {k}: {len(sheet_nets)} net(s) -> {out}")
     # reconstruction metadata: lets --reconstruct fold the nets back
     # into the 3D model without the original mesh
     _write_meta(args.output_dir / META_NAME, mesh, facets, nets, folds,
                 face2facet)
-    print(f"Done: {len(sheets)} sheet(s) in {args.output_dir}/")
+    # count written files, not layouts: every layout is exported once
+    # per format (svg + dxf = two files per sheet)
+    print(f"Done: {len(sheets)} sheet(s) x {len(formats)} format(s) = "
+          f"{n_files} file(s) in {args.output_dir}/")
