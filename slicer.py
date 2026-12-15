@@ -2312,6 +2312,14 @@ def build_parser() -> argparse.ArgumentParser:
                                "follow the surface curvature; FACTOR 0..1 "
                                "blends towards the uniform grid (default "
                                "factor: 1)"))
+    parser.add_argument("--interlock-joints", type=str, default="half",
+                        choices=["half", "through"], metavar=_("half|through"),
+                        help=_("Joint style at the plate crossings: 'half' "
+                               "uses staggered half-depth slots so the "
+                               "crossings are completely filled (default); "
+                               "'through' cuts both plates through the full "
+                               "depth, which leaves an empty column at each "
+                               "crossing"))
     parser.add_argument("--cut-color", type=str, default="#FF0000", metavar=_("COLOR"),
                         help=_("Color of the cut contours (#RRGGBB or a name like "
                                "red/blue, default: red)"))
