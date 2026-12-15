@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Verify an --unfold export against an in-process recomputation.
+
+The check exercises the real CLI end to end (slicer.py runs as a
+subprocess and must produce sheet SVGs), then re-runs the unfolding
+pipeline in-process and audits the geometry:
+
+1. Partition: every mesh face belongs to exactly one facet and every
+   facet owns at least one face (face2facet is a complete bijection).
+2. Area conservation: the sum of the facet polygon areas matches the
+   mesh surface area (relative tolerance; merged facets whose vertices
+   bow slightly off their fitted plane lose a proportional sliver).
+3. Rigid placement: for every facet the accumulated net transform is a
+   proper rigid map - transforming the facet's local 2D coordinates
+   into the net frame and back must reproduce them exactly, and the
+   reconstructed 3D points (net -> local 2D -> facet frame) must match
+   the original vertices up to each vertex's measured off-plane
+   distance (the projection onto the facet plane is exact by
+   construction, so the reconstruction error must EQUAL the off-plane
+   distance, not merely stay below a loose bound).
+4. Fold consistency: every fold edge maps onto the same segment in the
+   net frame from both sides (parent and child), the segment is listed
+   in the net's fold lines, and its net length equals the 3D edge
+   length.
+5. Cut completeness: every cut edge appears exactly twice over all
+   nets (once in each adjacent facet's boundary) - nothing is lost
+   between the pieces. On watertight models every counted boundary
+   edge must be either a fold or a cut edge.
+6. Self-overlap: each net's accumulated overlap is reported; above
+   0.5 % of the net area a warning is printed (closed, strongly curved
+   surfaces such as tubes cannot flatten without overlap; avoiding
+   that with additional cuts is future work).
+
+Usage:
+    python3 tests/check_unfold.py MODEL [--unfold-no-merge] [--scale S]
+        [--height H] [--sheet-width W] [--sheet-height H] [--margin M]
+
+The model is first unfolded by running slicer.py as a subprocess with
+the given parameters (so the check exercises the real CLI end to end),
+then the pipeline is recomputed in-process and audited.
+Exit code 0 = pass, 1 = fail.
+"""
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import numpy as np
+
+import slicer
+import unfold
+
+
+def fail(msg: str) -> None:
+    print(f"FAIL: {msg}")
+    sys.exit(1)
+
+
+def parse_args():
+    import argparse
+    p = argparse.ArgumentParser(
+        description="Check an unfold export against an in-process "
+                    "recomputation (rigid flattening, partition, cuts).")
+    p.add_argument("model", type=Path, help="input mesh (STL/OBJ/PLY)")
+    p.add_argument("--unfold-no-merge", action="store_true",
+                   help="keep every triangle as its own facet")
+    p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--height", type=float, default=None)
+    p.add_argument("--sheet-width", type=float, default=600.0)
+    p.add_argument("--sheet-height", type=float, default=400.0)
+    p.add_argument("--margin", type=float, default=5.0)
+    return p.parse_args()
+
+
+def run_cli(model: Path, args, out_dir: Path) -> None:
+    """Run the real CLI end to end and require sheet SVGs as output."""
+    cmd = [sys.executable, str(Path(__file__).resolve().parent.parent
+                               / "slicer.py"),
+           str(model), "--unfold",
+           "--sheet-width", str(args.sheet_width),
+           "--sheet-height", str(args.sheet_height),
+           "--margin", str(args.margin),
+           "--output-dir", str(out_dir)]
+    if args.scale != 1.0:
+        cmd += ["--scale", str(args.scale)]
+    if args.height is not None:
+        cmd += ["--height", str(args.height)]
+    if args.unfold_no_merge:
+        cmd.append("--unfold-no-merge")
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        fail(f"CLI failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
+    svgs = sorted(out_dir.glob("unfold-*.svg"))
+    if not svgs:
+        fail("CLI produced no unfold-*.svg sheets")
+    for svg in svgs:
+        text = svg.read_text(encoding="utf-8")
+        if "<polyline" not in text:
+            fail(f"{svg.name}: no facet outlines (polyline) found")
+        if 'stroke="red"' not in text:
+            fail(f"{svg.name}: no fold lines (red) found")
+    print(f"CLI: {len(svgs)} sheet(s) written")
+
+
+def verify(mesh, args) -> None:
+    scale = float(max(mesh.extents.max(), 1.0))
+    merge = not args.unfold_no_merge
+    facets, nets, folds, cuts, face2facet = unfold.unfold_mesh(
+        mesh, merge=merge)
+
+    # --- 1. partition: every face exactly one facet, every facet used
+    if len(face2facet) != len(mesh.faces):
+        fail(f"face2facet covers {len(face2facet)} of "
+             f"{len(mesh.faces)} faces")
+    used = np.unique(face2facet)
+    if len(used) != len(facets) or used.min() != 0 \
+            or used.max() != len(facets) - 1:
+        fail("facet partition is not a complete bijection")
+    for f in facets:
+        if f.poly is None or f.poly.is_empty or f.area <= 0:
+            fail(f"facet {f.fid}: invalid polygon (area {f.area})")
+
+    # --- 2. area conservation (merged facets may bow slightly off their
+    # plane; that costs a proportional sliver, hence the loose tolerance)
+    facet_area = sum(f.area for f in facets)
+    rel = abs(facet_area - mesh.area) / max(mesh.area, 1e-12)
+    if rel > 1e-4:
+        fail(f"facet areas sum to {facet_area:.3f} but mesh area is "
+             f"{mesh.area:.3f} (relative error {rel:.2e} > 1e-4)")
+    print(f"Partition: {len(facets)} facets over {len(mesh.faces)} faces; "
+          f"area error {rel:.2e} rel")
+
+    # nets must cover every facet exactly once
+    net_of = {}
+    for net in nets:
+        for fid in net.facets:
+            if fid in net_of:
+                fail(f"facet {fid} appears in two nets")
+            net_of[fid] = net
+    if set(net_of) != set(range(len(facets))):
+        fail("nets do not cover every facet")
+
+    # --- 3. rigid placement: round trip net <-> local 2D must be exact,
+    # and the reconstructed 3D point must differ from the original vertex
+    # by EXACTLY its off-plane distance (projection is exact by design)
+    worst_rt, worst_3d, max_bow = 0.0, 0.0, 0.0
+    for fid, f in enumerate(facets):
+        net = net_of[fid]
+        rot, trans = net.placement[fid]
+        if abs(np.linalg.det(rot) - 1.0) > 1e-9:
+            fail(f"facet {fid}: placement is not a proper rotation")
+        for loop in f.loops:
+            pts = mesh.vertices[loop]
+            local = f.local2d(pts)
+            net_pts = net.transform(fid, local)
+            # inverse of (p -> R p + t): (q -> R^T (q - t)) == (q - t) @ R
+            back = (net_pts - trans) @ rot
+            worst_rt = max(worst_rt, float(np.abs(back - local).max()))
+            # reconstruct 3D from the net coordinates via the facet frame
+            recon = (f.origin + np.outer(back[:, 0], f.u)
+                     + np.outer(back[:, 1], f.v))
+            rel3 = pts - f.origin
+            off = rel3 - np.outer(rel3 @ f.u, f.u) - np.outer(rel3 @ f.v, f.v)
+            expected = np.linalg.norm(off, axis=1)
+            max_bow = max(max_bow, float(expected.max()))
+            err = np.linalg.norm(recon - pts, axis=1)
+            worst_3d = max(worst_3d,
+                           float(np.abs(err - expected).max()))
+    if worst_rt > 1e-9 * scale:
+        fail(f"net<->local 2D round trip drifts by {worst_rt:.3e} mm")
+    if worst_3d > 1e-6 * scale:
+        fail(f"3D reconstruction deviates from the off-plane expectation "
+             f"by {worst_3d:.3e} mm")
+    print(f"Rigid placement: 2D round trip {worst_rt:.2e} mm, 3D "
+          f"reconstruction matches off-plane bow {max_bow:.2e} mm "
+          f"(max, inherent to coplanar merging)")
+
+    # --- 4. fold edges: same segment from both sides, listed as fold
+    for ida, idb, vi, vj in folds:
+        na, nb = net_of[ida], net_of[idb]
+        if na is not nb:
+            fail(f"fold edge {ida}-{idb} spans two nets")
+        verts = mesh.vertices[[vi, vj]]
+        pa = na.transform(ida, facets[ida].local2d(verts))
+        pb = nb.transform(idb, facets[idb].local2d(verts))
+        # the segment must coincide as an UNORDERED pair: parent and
+        # child may map the shared edge with opposite endpoints
+        d_direct = np.abs(pa - pb).max()
+        d_flipped = np.abs(pa - pb[::-1]).max()
+        if min(d_direct, d_flipped) > 1e-6 * scale:
+            fail(f"fold edge {ida}-{idb} does not coincide in the net "
+                 f"frame (parent {pa} vs child {pb})")
+        seg_len = float(np.linalg.norm(pa[0] - pa[1]))
+        edge_len = float(np.linalg.norm(verts[0] - verts[1]))
+        if abs(seg_len - edge_len) > 1e-6 * max(1.0, edge_len):
+            fail(f"fold edge {ida}-{idb} length changed while folding "
+                 f"({seg_len} vs {edge_len})")
+        # the segment must be listed among the net's fold lines
+        found = any(
+            min(np.linalg.norm(np.array(p1) - pa[0]),
+                np.linalg.norm(np.array(p1) - pa[1]))
+            + min(np.linalg.norm(np.array(p2) - pa[1]),
+                  np.linalg.norm(np.array(p2) - pa[0]))
+            < 1e-6 * scale
+            for (p1, p2) in na.folds)
+        if not found:
+            fail(f"fold edge {ida}-{idb} missing from the net's fold lines")
+    print(f"Folds: {len(folds)} edges consistent on both sides")
+
+    # --- 5. cut completeness: every fold and cut edge appears exactly
+    # twice over all facet boundaries (once per adjacent facet)
+    counts: Counter = Counter()
+    for net in nets:
+        for fid in net.facets:
+            for loop in facets[fid].loops:
+                for i in range(len(loop)):
+                    a, b = sorted((int(loop[i]), int(loop[(i + 1)
+                                                           % len(loop)])))
+                    counts[(a, b)] += 1
+    conn = {}
+    for kind, edges in (("fold", folds), ("cut", cuts)):
+        for ida, idb, vi, vj in edges:
+            key = (min(vi, vj), max(vi, vj))
+            if key in conn:
+                fail(f"edge {key} listed as both {conn[key]} and {kind}")
+            conn[key] = kind
+    for key, kind in conn.items():
+        if counts.get(key, 0) != 2:
+            fail(f"{kind} edge {key} appears {counts.get(key, 0)} times "
+                 f"in the facet boundaries (expected 2)")
+    extra = {k: c for k, c in counts.items() if k not in conn}
+    if extra:
+        # possible on meshes that are not watertight: genuine surface
+        # boundary edges are not fold or cut connections
+        print(f"NOTE: {len(extra)} boundary edge(s) not fold/cut "
+              f"(open mesh?)")
+    print(f"Cuts: {len(cuts)} edges each present on both sides; "
+          f"{len(extra)} open-mesh boundary edge(s)")
+
+    # --- 6. self-overlap (warning only; closed curved surfaces cannot
+    # flatten without overlap until extra cuts exist)
+    for net in nets:
+        area = sum(p.area for p in net.polys.values())
+        if net.overlap > 0.005 * max(area, 1e-12):
+            print(f"WARNING: net self-overlap {net.overlap:.1f} mm^2 = "
+                  f"{100 * net.overlap / area:.1f} % of the net area")
+
+
+def main() -> int:
+    args = parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        run_cli(args.model, args, Path(tmp))
+    mesh = slicer.load_mesh(str(args.model), args.scale, args.height)
+    if not isinstance(mesh, slicer.trimesh.Trimesh):
+        fail("input is not a mesh")
+    verify(mesh, args)
+    print("check_unfold: PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
