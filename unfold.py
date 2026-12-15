@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import trimesh
 from shapely.affinity import affine_transform as _affine
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
@@ -274,15 +274,31 @@ class Net:
     """One connected unfolded piece."""
     facets: list[int] = field(default_factory=list)
     polys: dict[int, Polygon] = field(default_factory=dict)   # fid -> 2D
-    folds: list = field(default_factory=list)   # ((x1, y1), (x2, y2))
+    # fold lines in the net frame: ((x1, y1), (x2, y2), kind) with kind
+    # "mountain" or "valley" seen from the OUTSIDE of the model (the
+    # net is consistently viewed from the outward-normal side)
+    folds: list = field(default_factory=list)
     placement: dict[int, tuple] = field(default_factory=dict)  # fid -> (R, t)
     overlap: float = 0.0        # self-overlap area accumulated while placing
+    # glue tabs: (fid, tab polygon, attachment segment, edge number)
+    tabs: list = field(default_factory=list)
+    # numbered glue edges: (fid, segment, number, text position) - the
+    # same number marks both sides of every cut edge (Pepakura style)
+    edge_numbers: list = field(default_factory=list)
 
     def transform(self, fid: int, pts) -> np.ndarray:
         """Map local 2D points of facet fid into the net frame."""
         rot, trans = self.placement[fid]
         pts = np.asarray(pts, dtype=float)
         return pts @ rot.T + trans
+
+    def bounds(self) -> tuple:
+        """Bounding box (minx, miny, maxx, maxy) of facets AND tabs."""
+        boxes = [p.bounds for p in self.polys.values()]
+        boxes += [t[1].bounds for t in self.tabs]
+        stacked = np.array(boxes, dtype=float)
+        return (float(stacked[:, 0].min()), float(stacked[:, 1].min()),
+                float(stacked[:, 2].max()), float(stacked[:, 3].max()))
 
 
 def shapely_transform(poly: Polygon, rot: np.ndarray,
@@ -377,9 +393,15 @@ def flatten_component(root_fid: int, facets: list[Facet],
             placed.append(cand_poly)
             placed_bounds = np.vstack([placed_bounds, [cand_poly.bounds]])
             # fold line: the shared edge in the net frame; both sides map
-            # it onto the same segment by construction
+            # it onto the same segment by construction. Mountain/valley
+            # is decided in 3D with the outward normals: a convex edge
+            # (the child facet's centre lies BEHIND the parent's plane,
+            # like every cube corner) folds as a mountain when the
+            # printed/outside side stays outwards.
             seg = net.transform(other_fid, cl)
-            net.folds.append((tuple(seg[0]), tuple(seg[1])))
+            convex = float(parent.normal @ (child.origin - parent.origin)) < 0
+            net.folds.append((tuple(seg[0]), tuple(seg[1]),
+                              "mountain" if convex else "valley"))
             queue.append(other_fid)
     return net
 
@@ -411,7 +433,105 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True):
         seen.add(root)
         nets.append(flatten_component(root, facets, fold_map,
                                       mesh.vertices))
+    add_tabs_and_numbers(nets, facets, cuts, mesh.vertices)
     return facets, nets, folds, cuts, face2facet
+
+
+# ---------------------------------------------------------------------------
+# glue tabs and edge numbering (Pepakura style)
+# ---------------------------------------------------------------------------
+
+TAB_DEPTH = 5.0     # tab depth in mm (configurable options come later)
+TAB_MIN_EDGE = 4.0  # skip tabs on shorter cut edges (nothing to glue on)
+
+
+def _outward_dir(poly: Polygon, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
+    """Unit vector perpendicular to the segment p1-p2 pointing AWAY from
+    the polygon (into the free half plane next to the edge)."""
+    d = (p2 - p1)
+    length = float(np.linalg.norm(d))
+    if length < 1e-9:
+        return np.array([0.0, 1.0])
+    d /= length
+    mid = (p1 + p2) / 2.0
+    for cand in (np.array([-d[1], d[0]]), np.array([d[1], -d[0]])):
+        # probe a point slightly outside the edge on this side
+        if not poly.covers(Point(mid + cand * max(1e-3, length * 1e-4))):
+            return cand
+    # degenerate (edge buried inside the polygon, e.g. pinch vertex):
+    # fall back to the left side
+    return np.array([-d[1], d[0]])
+
+
+def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
+    """Trapezoid glue tab attached to the segment seg, growing outward
+    from poly: 45 degree bevels, depth clamped for short edges. None if
+    the edge is too short to carry a tab or the tab would reach back
+    into its own facet (possible on concave or holed facet boundaries,
+    where 'outward' at the edge midpoint is not outward everywhere)."""
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    length = float(np.linalg.norm(p2 - p1))
+    if length < TAB_MIN_EDGE:
+        return None
+    d = (p2 - p1) / length
+    out = _outward_dir(poly, p1, p2)
+    depth = min(TAB_DEPTH, 0.35 * length)
+    inset = min(depth, 0.45 * length)   # 45 degrees, clamped on short edges
+    q1 = p1 + d * inset + out * depth
+    q2 = p2 - d * inset + out * depth
+    tab = Polygon([tuple(p1), tuple(p2), tuple(q2), tuple(q1)])
+    if not tab.is_valid:
+        return None
+    # the tab may only touch the facet along the attachment edge
+    if tab.intersection(poly).area > 1e-3 * max(tab.area, 1e-12):
+        return None
+    return tab
+
+
+def _text_position(poly: Polygon, seg: tuple, offset: float) -> tuple:
+    """Place an edge number slightly outside the polygon next to the
+    segment's midpoint."""
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    out = _outward_dir(poly, p1, p2)
+    mid = (p1 + p2) / 2.0
+    return tuple(mid + out * offset)
+
+
+def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
+                         cuts: list, vertices: np.ndarray) -> None:
+    """Attach glue tabs and Pepakura-style edge numbers to the nets.
+
+    Every cut edge connects two facet sides; both sides get the same
+    number printed next to the edge (same number = glue together). The
+    trapezoid tab is attached to exactly ONE of the two sides (the one
+    with the lower facet id - deterministic; a placement that avoids
+    tab collisions is a later step). Short edges get numbers but no
+    tab (nothing to glue on).
+    """
+    net_of = {fid: net for net in nets for fid in net.facets}
+    for number, (ida, idb, vi, vj) in enumerate(cuts, start=1):
+        edge_pts = vertices[[vi, vj]]
+        segs = {}
+        for fid in (ida, idb):
+            net = net_of[fid]
+            # the shared edge in THIS side's accumulated net frame (the
+            # two sides may sit in different nets or far apart in the
+            # same net - that is exactly what the numbers pair up)
+            loc = facets[fid].local2d(edge_pts)
+            seg = net.transform(fid, loc)
+            seg_t = (tuple(seg[0]), tuple(seg[1]))
+            segs[fid] = seg_t
+            text_pos = _text_position(net.polys[fid], seg_t,
+                                      offset=1.5)
+            net.edge_numbers.append((fid, seg_t, number, text_pos))
+        # the tab goes on one deterministic side (lower facet id)
+        fid = min(ida, idb)
+        net = net_of[fid]
+        tab = _tab_polygon(net.polys[fid], segs[fid])
+        if tab is not None:
+            net.tabs.append((fid, tab, segs[fid], number))
 
 
 # ---------------------------------------------------------------------------
@@ -426,9 +546,9 @@ def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
     sheets: list[list[tuple[Net, tuple[float, float]]]] = [[]]
     x, y, row_h = margin, margin, 0.0
     for net in nets:
-        bounds = np.array([p.bounds for p in net.polys.values()])
-        w = float(bounds[:, 2].max() - bounds[:, 0].min())
-        h = float(bounds[:, 3].max() - bounds[:, 1].min())
+        # bounds include the glue tabs: they must stay on the sheet too
+        b = net.bounds()
+        w, h = b[2] - b[0], b[3] - b[1]
         if x + w + margin > sheet_w and x > margin:
             x = margin
             y += row_h + margin
@@ -436,40 +556,132 @@ def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
         if y + h + margin > sheet_h and sheets[-1]:
             sheets.append([])
             x, y, row_h = margin, margin, 0.0
-        sheets[-1].append((net, (x - float(bounds[:, 0].min()),
-                                 y - float(bounds[:, 1].min()))))
+        sheets[-1].append((net, (x - b[0], y - b[1])))
         x += w + margin
         row_h = max(row_h, h)
     return sheets
 
 
 def _svg_pts(coords, dx: float, dy: float, sheet_h: float) -> str:
-    # SVG's y axis points down: mirror y like the stacked-mode exporter.
+    # SVG's y axis points down: the mirror maps our y-up net frame (the
+    # view from OUTSIDE the model) into the display, so what you see is
+    # the outside of the finished piece.
     return " ".join(f"{x + dx:.3f},{sheet_h - (y + dy):.3f}"
                     for x, y in coords)
 
 
+def _svg_line(p1, p2, dx: float, dy: float, sheet_h: float) -> tuple:
+    return (p1[0] + dx, sheet_h - (p1[1] + dy),
+            p2[0] + dx, sheet_h - (p2[1] + dy))
+
+
+# default line styles; user-configurable options are a later step
+_STYLES = {
+    "cut":     dict(stroke="black", width=0.1, dash=None),
+    "tab":     dict(stroke="#888888", width=0.1, dash=None),
+    "mountain": dict(stroke="#cc0000", width=0.1, dash="6,1.2,1,1.2"),
+    "valley":  dict(stroke="#0066cc", width=0.1, dash="2,1.2"),
+    "number":  dict(fill="#555555", size=3.0),
+}
+
+
 def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
-    """Write one sheet: facet outlines solid, fold lines dashed red."""
-    parts_svg = []
+    """Write one sheet as grouped SVG: cuts (black), tabs (grey),
+    mountain folds (red dash-dot), valley folds (blue dashed) and the
+    glue edge numbers."""
+    cuts, tabs, mtn, val, nums = [], [], [], [], []
     for net, (dx, dy) in sheet_nets:
         for poly in net.polys.values():
             for ring in [poly.exterior, *poly.interiors]:
-                parts_svg.append(
-                    f'    <polyline points="{_svg_pts(ring.coords, dx, dy, sheet_h)}" '
-                    f'fill="none" stroke="black" stroke-width="0.1"/>')
-        for (p1, p2) in net.folds:
-            parts_svg.append(
-                f'    <line x1="{p1[0] + dx:.3f}" y1="{sheet_h - (p1[1] + dy):.3f}" '
-                f'x2="{p2[0] + dx:.3f}" y2="{sheet_h - (p2[1] + dy):.3f}" '
-                f'stroke="red" stroke-width="0.1" stroke-dasharray="1.5,1"/>')
-    body = "\n".join(parts_svg)
+                cuts.append(
+                    f'<polyline points="{_svg_pts(ring.coords, dx, dy, sheet_h)}" '
+                    f'fill="none" stroke="{_STYLES["cut"]["stroke"]}" '
+                    f'stroke-width="{_STYLES["cut"]["width"]}"/>')
+        for fid, tab, _seg, _num in net.tabs:
+            tabs.append(
+                f'<polyline points="{_svg_pts(tab.exterior.coords, dx, dy, sheet_h)}" '
+                f'fill="none" stroke="{_STYLES["tab"]["stroke"]}" '
+                f'stroke-width="{_STYLES["tab"]["width"]}"/>')
+        for (_p1, _p2, kind) in net.folds:
+            st = _STYLES[kind]
+            x1, y1, x2, y2 = _svg_line(_p1, _p2, dx, dy, sheet_h)
+            dash = (f' stroke-dasharray="{st["dash"]}"' if st["dash"]
+                    else "")
+            (mtn if kind == "mountain" else val).append(
+                f'<line x1="{x1:.3f}" y1="{y1:.3f}" x2="{x2:.3f}" '
+                f'y2="{y2:.3f}" stroke="{st["stroke"]}" '
+                f'stroke-width="{st["width"]}"{dash}/>')
+        for _fid, _seg, number, (tx, ty) in net.edge_numbers:
+            nums.append(
+                f'<text x="{tx + dx:.3f}" y="{sheet_h - (ty + dy):.3f}" '
+                f'font-size="{_STYLES["number"]["size"]}" '
+                f'fill="{_STYLES["number"]["fill"]}" '
+                f'text-anchor="middle" '
+                f'dominant-baseline="middle">{number}</text>')
+
+    def group(gid: str, items: list) -> str:
+        if not items:
+            return ""
+        return f'  <g id="{gid}">\n    ' + "\n    ".join(items) + "\n  </g>\n"
+
     svg = (f'<?xml version="1.0" encoding="UTF-8"?>\n'
            f'<svg xmlns="http://www.w3.org/2000/svg" '
            f'width="{sheet_w}mm" height="{sheet_h}mm" '
            f'viewBox="0 0 {sheet_w} {sheet_h}">\n'
-           f'  <g id="unfold">\n{body}\n  </g>\n</svg>\n')
+           f'  <g id="unfold">\n'
+           + group("cuts", cuts)
+           + group("tabs", tabs)
+           + group("fold-mountain", mtn)
+           + group("fold-valley", val)
+           + group("numbers", nums)
+           + '  </g>\n</svg>\n')
     path.write_text(svg, encoding="utf-8")
+
+
+def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
+    """Write one sheet as DXF with unfold layers (y-up, mm).
+
+    Layers: UNFOLD_CUT (black), UNFOLD_TAB (grey), UNFOLD_FOLD_MTN
+    (red dash-dot equivalent: linetype DASHDOT), UNFOLD_FOLD_VAL (blue,
+    DASHED) and UNFOLD_TEXT for the glue edge numbers."""
+    ezdxf = slicer._import_ezdxf()
+    doc = ezdxf.new("R2010", setup=True)
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+    doc.layers.add("UNFOLD_CUT", color=slicer.hex_to_aci("#000000"))
+    doc.layers.add("UNFOLD_TAB", color=slicer.hex_to_aci("#888888"))
+    doc.layers.add("UNFOLD_FOLD_MTN", color=slicer.hex_to_aci("#cc0000"),
+                   linetype="DASHDOT")
+    doc.layers.add("UNFOLD_FOLD_VAL", color=slicer.hex_to_aci("#0066cc"),
+                   linetype="DASHED")
+    doc.layers.add("UNFOLD_TEXT", color=slicer.hex_to_aci("#555555"))
+
+    def add_ring(ring, layer: str, dx: float, dy: float,
+                 closed: bool = True) -> None:
+        pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in ring.coords]
+        msp.add_lwpolyline(pts, dxfattribs={"layer": layer,
+                                            "closed": closed})
+
+    for net, (dx, dy) in sheet_nets:
+        for poly in net.polys.values():
+            add_ring(poly.exterior, "UNFOLD_CUT", dx, dy)
+            for ring in poly.interiors:
+                add_ring(ring, "UNFOLD_CUT", dx, dy)
+        for _fid, tab, _seg, _num in net.tabs:
+            add_ring(tab.exterior, "UNFOLD_TAB", dx, dy)
+        for (p1, p2, kind) in net.folds:
+            layer = ("UNFOLD_FOLD_MTN" if kind == "mountain"
+                     else "UNFOLD_FOLD_VAL")
+            msp.add_line((round(p1[0] + dx, 3), round(p1[1] + dy, 3)),
+                         (round(p2[0] + dx, 3), round(p2[1] + dy, 3)),
+                         dxfattribs={"layer": layer})
+        for _fid, _seg, number, (tx, ty) in net.edge_numbers:
+            msp.add_text(
+                str(number),
+                dxfattribs={"layer": "UNFOLD_TEXT", "height": 3.0},
+            ).set_placement((round(tx + dx, 3), round(ty + dy, 3)),
+                            align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    doc.saveas(path)
 
 
 def run(args) -> None:
@@ -483,8 +695,15 @@ def run(args) -> None:
 
     fold_len = sum(edge_length(*c) for c in folds)
     cut_len = sum(edge_length(*c) for c in cuts)
+    n_mtn = sum(1 for net in nets for fold in net.folds
+                if fold[2] == "mountain")
+    n_val = sum(1 for net in nets for fold in net.folds
+                if fold[2] == "valley")
+    n_tabs = sum(len(net.tabs) for net in nets)
     print(f"Unfolded {args.input}: {len(facets)} facets, {len(nets)} net(s)")
-    print(f"Fold length {fold_len:.1f} mm, cut length {cut_len:.1f} mm")
+    print(f"Fold length {fold_len:.1f} mm "
+          f"({n_mtn} mountain / {n_val} valley), cut length {cut_len:.1f} mm, "
+          f"{n_tabs} glue tab(s), {len(cuts)} numbered glue edge(s)")
     net_area = sum(sum(p.area for p in n.polys.values()) for n in nets)
     total_overlap = sum(n.overlap for n in nets)
     if total_overlap > 1e-6 * max(net_area, 1.0):
@@ -495,8 +714,15 @@ def run(args) -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
                          args.margin)
+    formats = args.format if isinstance(args.format, list) else [args.format]
     for k, sheet_nets in enumerate(sheets, start=1):
-        out = args.output_dir / f"unfold-{k:02d}.svg"
-        export_svg(out, sheet_nets, args.sheet_width, args.sheet_height)
-        print(f"Sheet {k}: {len(sheet_nets)} net(s) -> {out}")
+        for fmt in formats:
+            out = args.output_dir / f"unfold-{k:02d}.{fmt}"
+            if fmt == "svg":
+                export_svg(out, sheet_nets, args.sheet_width,
+                           args.sheet_height)
+            else:
+                export_dxf(out, sheet_nets, args.sheet_width,
+                           args.sheet_height)
+            print(f"Sheet {k}: {len(sheet_nets)} net(s) -> {out}")
     print(f"Done: {len(sheets)} sheet(s) in {args.output_dir}/")

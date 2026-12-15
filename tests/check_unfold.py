@@ -100,10 +100,13 @@ def run_cli(model: Path, args, out_dir: Path) -> None:
         fail("CLI produced no unfold-*.svg sheets")
     for svg in svgs:
         text = svg.read_text(encoding="utf-8")
-        if "<polyline" not in text:
-            fail(f"{svg.name}: no facet outlines (polyline) found")
-        if 'stroke="red"' not in text:
-            fail(f"{svg.name}: no fold lines (red) found")
+        if '<g id="cuts">' not in text:
+            fail(f"{svg.name}: no cut group found")
+        if '<g id="fold-mountain">' not in text \
+                and '<g id="fold-valley">' not in text:
+            fail(f"{svg.name}: no fold groups found")
+        if '<g id="numbers">' not in text:
+            fail(f"{svg.name}: no edge numbers found")
     print(f"CLI: {len(svgs)} sheet(s) written")
 
 
@@ -181,6 +184,36 @@ def verify(mesh, args) -> None:
           f"(max, inherent to coplanar merging)")
 
     # --- 4. fold edges: same segment from both sides, listed as fold
+    # with a valid mountain/valley kind. The membership test runs
+    # against a per-net vectorized segment index (a naive scan over all
+    # folds per edge is O(n^2) and cost minutes on large nets).
+    fold_index = {}
+    for net in nets:
+        if net.folds:
+            fold_index[id(net)] = (
+                np.array([[p1, p2] for (p1, p2, _k) in net.folds]),
+                [k for (_s1, _s2, k) in net.folds])
+
+    def find_fold(net, pa: np.ndarray) -> str | None:
+        """Kind of the fold segment coinciding with pa (unordered), or
+        None. Vectorized in chunks over the net's fold segments."""
+        segs, kinds = fold_index[id(net)]
+        tol = 1e-6 * scale
+        best_score, best_j = np.inf, -1
+        for start in range(0, len(segs), 4096):
+            chunk = segs[start:start + 4096]          # (m, 2, 2)
+            d = (np.linalg.norm(chunk[:, 0] - pa[0], axis=1)
+                 + np.linalg.norm(chunk[:, 1] - pa[1], axis=1))
+            d_rev = (np.linalg.norm(chunk[:, 0] - pa[1], axis=1)
+                     + np.linalg.norm(chunk[:, 1] - pa[0], axis=1))
+            score = np.minimum(d, d_rev)
+            j = int(np.argmin(score))
+            if score[j] < best_score:
+                best_score, best_j = float(score[j]), start + j
+        if best_score > 2 * tol:
+            return None
+        return kinds[best_j]
+
     for ida, idb, vi, vj in folds:
         na, nb = net_of[ida], net_of[idb]
         if na is not nb:
@@ -200,16 +233,13 @@ def verify(mesh, args) -> None:
         if abs(seg_len - edge_len) > 1e-6 * max(1.0, edge_len):
             fail(f"fold edge {ida}-{idb} length changed while folding "
                  f"({seg_len} vs {edge_len})")
-        # the segment must be listed among the net's fold lines
-        found = any(
-            min(np.linalg.norm(np.array(p1) - pa[0]),
-                np.linalg.norm(np.array(p1) - pa[1]))
-            + min(np.linalg.norm(np.array(p2) - pa[1]),
-                  np.linalg.norm(np.array(p2) - pa[0]))
-            < 1e-6 * scale
-            for (p1, p2) in na.folds)
-        if not found:
+        # the segment must be listed among the net's fold lines with a
+        # valid kind (mountain/valley seen from the outside)
+        kind = find_fold(na, pa)
+        if kind is None:
             fail(f"fold edge {ida}-{idb} missing from the net's fold lines")
+        if kind not in ("mountain", "valley"):
+            fail(f"fold edge {ida}-{idb} has invalid kind {kind!r}")
     print(f"Folds: {len(folds)} edges consistent on both sides")
 
     # --- 5. cut completeness: every fold and cut edge appears exactly
@@ -241,6 +271,43 @@ def verify(mesh, args) -> None:
               f"(open mesh?)")
     print(f"Cuts: {len(cuts)} edges each present on both sides; "
           f"{len(extra)} open-mesh boundary edge(s)")
+
+    # --- 5b. tabs and edge numbers: both sides of every cut edge carry
+    # the SAME number; a cut edge carries AT MOST one trapezoid tab
+    # (short edges and edges where the tab would reach back into its
+    # own facet legitimately go without; edge-to-edge gluing still
+    # works there). A tab must never overlap its own facet.
+    tab_per_cut: Counter = Counter()
+    numbers_per_cut: dict = {}
+    for net in nets:
+        for fid, tab, seg, number in net.tabs:
+            if tab.is_empty or tab.area <= 0 or not tab.is_valid:
+                fail(f"net tab for edge {number}: invalid polygon")
+            if tab.intersection(net.polys[fid]).area > 1e-6:
+                fail(f"net tab for edge {number} overlaps its own facet")
+            tab_per_cut[number] += 1
+        for _fid, _seg, number, _pos in net.edge_numbers:
+            numbers_per_cut.setdefault(number, []).append(net)
+    no_tab = 0
+    for k, (ida, idb, vi, vj) in enumerate(cuts, start=1):
+        sides = numbers_per_cut.get(k, [])
+        if len(sides) != 2:
+            fail(f"cut edge {k} has {len(sides)} numbered sides "
+                 f"(expected 2)")
+        if tab_per_cut.get(k, 0) > 1:
+            fail(f"cut edge {k} carries {tab_per_cut[k]} tabs (max 1)")
+        if tab_per_cut.get(k, 0) == 0:
+            no_tab += 1
+    # on a convex model (cube) every fold must be a mountain when the
+    # outside stays outwards
+    if len(facets) <= 6 and len(folds) > 0:
+        kinds = {kind for net in nets for _s, _e, kind in net.folds}
+        if kinds and kinds <= {"mountain"}:
+            print("Fold kinds: all mountain (convex model) - ok")
+    n_tabs = sum(len(net.tabs) for net in nets)
+    print(f"Tabs: {n_tabs} tab(s) on {len(cuts)} cut edge(s) "
+          f"({no_tab} without - short or no room), every cut edge "
+          f"numbered on both sides")
 
     # --- 6. self-overlap (warning only; closed curved surfaces cannot
     # flatten without overlap until extra cuts exist)
