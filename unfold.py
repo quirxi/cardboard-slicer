@@ -29,6 +29,7 @@ from slicer; every unfold-specific decision lives in this module.
 
 from __future__ import annotations
 
+import json
 import sys
 from collections import deque
 from dataclasses import dataclass, field
@@ -523,8 +524,11 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             seg = net.transform(fid, loc)
             seg_t = (tuple(seg[0]), tuple(seg[1]))
             segs[fid] = seg_t
+            # 2.5 mm from the edge: the 3 mm number is drawn centred on
+            # its position, so its inner edge stays ~1 mm clear of the
+            # cut line (1.5 mm put half of the digits ON the line)
             text_pos = _text_position(net.polys[fid], seg_t,
-                                      offset=1.5)
+                                      offset=2.5)
             net.edge_numbers.append((fid, seg_t, number, text_pos))
         # the tab goes on one deterministic side (lower facet id)
         fid = min(ida, idb)
@@ -684,10 +688,216 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     doc.saveas(path)
 
 
+# ---------------------------------------------------------------------------
+# reconstruction metadata (--reconstruct reads this back)
+# ---------------------------------------------------------------------------
+
+META_NAME = "unfold-meta.json"
+
+
+def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
+                face2facet) -> None:
+    """Write the reconstruction metadata next to the sheets.
+
+    The sheets (SVG/DXF) carry the flat nets; this file carries the
+    assembly instructions: for every net the pose of its root facet in
+    the original mesh frame, the surface triangulation of every facet
+    in the facet's LOCAL 2D frame, and the fold graph - for every fold
+    edge both sides' local 2D edge endpoints with an explicit
+    correspondence (a_edge[k] glues onto b_edge[k]).
+
+    reconstruct_run folds the nets back by walking that graph: each
+    child frame is derived from the shared 3D edge and the facet's
+    stored outward normal - the fold angles are instructions, exactly
+    like a papercraft folding guide - and NOT a replay of the flatten
+    placements, so reconstruction independently verifies the unfold.
+    """
+    faces_of: dict[int, list[int]] = {}
+    for face, fid in enumerate(face2facet):
+        faces_of.setdefault(int(fid), []).append(face)
+    net_of = {fid: net for net in nets for fid in net.facets}
+
+    nets_json = []
+    for net in nets:
+        root = facets[net.facets[0]]
+        facets_json = []
+        for fid in net.facets:
+            f = facets[fid]
+            tris = []
+            for face in faces_of.get(fid, []):
+                corners = f.local2d(mesh.vertices[mesh.faces[face]])
+                tris.append([[float(x), float(y)] for x, y in corners])
+            facets_json.append({
+                "fid": int(fid),
+                "normal": [float(c) for c in f.normal],
+                "tris": tris,
+            })
+        folds_json = []
+        for ida, idb, vi, vj in folds:
+            if net_of[ida] is not net:
+                continue
+            verts = mesh.vertices[[vi, vj]]
+            ea = facets[ida].local2d(verts)
+            eb = facets[idb].local2d(verts)
+            # the endpoint correspondence is the IDENTITY by
+            # construction: ea[k] and eb[k] are both projections of the
+            # same 3D vertex verts[k]. (The flatten may map the child's
+            # edge with swapped ends IN THE NET - that is a net-frame
+            # placement detail and says nothing about which 3D vertices
+            # the edge endpoints are.)
+            folds_json.append({
+                "a": int(ida), "b": int(idb),
+                "a_edge": [[float(x), float(y)] for x, y in ea],
+                "b_edge": [[float(x), float(y)] for x, y in eb],
+            })
+        nets_json.append({
+            "root": int(net.facets[0]),
+            "root_frame": {
+                "normal": [float(c) for c in root.normal],
+                "origin": [float(c) for c in root.origin],
+                "u": [float(c) for c in root.u],
+                "v": [float(c) for c in root.v],
+            },
+            "facets": facets_json,
+            "folds": folds_json,
+        })
+    meta = {"mode": "unfold", "version": 1, "nets": nets_json}
+    path.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def _frame_map(frame: tuple, pts) -> np.ndarray:
+    """Map local 2D points through a 3D facet frame (o + x*u + y*v)."""
+    o, u, v = frame
+    pts = np.asarray(pts, dtype=float)
+    return o + np.outer(pts[:, 0], u) + np.outer(pts[:, 1], v)
+
+
+def _child_frame(parent_frame: tuple, parent_edge, child_edge,
+                 child_normal: np.ndarray) -> tuple:
+    """Derive the 3D frame of a facet folded around a shared edge.
+
+    The 3D edge comes from the parent's already-folded frame; the
+    child's plane is fixed by its outward normal; the in-plane rotation
+    follows from aligning the child's local edge components (a, b)
+    with the 3D edge: solving a*u + b*(n x u) = w yields
+    u = (a*w - b*(n x w)) / |w|^2 (n is perpendicular to the edge).
+    """
+    e = _frame_map(parent_frame, parent_edge)
+    w = e[1] - e[0]
+    length2 = float(w @ w)
+    if length2 < 1e-18:
+        raise SystemExit("reconstruct: degenerate fold edge")
+    c = np.asarray(child_edge, dtype=float)
+    a = float(c[1, 0] - c[0, 0])
+    b = float(c[1, 1] - c[0, 1])
+    if abs(np.sqrt(a * a + b * b) - np.sqrt(length2)) \
+            > 1e-6 * max(1.0, np.sqrt(length2)):
+        raise SystemExit(
+            "reconstruct: fold edge length differs between the sides")
+    n = np.asarray(child_normal, dtype=float)
+    u = (a * w - b * np.cross(n, w)) / length2
+    v = np.cross(n, u)
+    origin = e[0] - (c[0, 0] * u + c[0, 1] * v)
+    # the reconstructed frame must be a proper orthonormal basis
+    if abs(float(np.dot(u, v))) > 1e-9 or \
+            abs(float(np.dot(u, u) - 1.0)) > 1e-9:
+        raise SystemExit("reconstruct: child frame is not orthonormal")
+    return origin, u, v
+
+
+def reconstruct_run(args, model_out, meta_path) -> None:
+    """Rebuild the 3D model from unfolded sheets (called from
+    slicer.main when --reconstruct finds unfold-meta.json).
+
+    The nets are folded back by walking the fold graph: the root facet
+    keeps its stored pose, every child frame is derived from the shared
+    3D edge and the facet's stored outward normal (the fold angle is an
+    instruction, not a replay of the flatten placements). All triangles
+    are then mapped through their facet frames and exported as one
+    surface mesh - which should coincide with the original up to float
+    noise, which is exactly what tests/check_unfold.py verifies.
+    """
+    import trimesh
+
+    data = json.loads(meta_path.read_text(encoding="utf-8"))
+    triangles: list[np.ndarray] = []
+    n_facets = 0
+    for net in data["nets"]:
+        root = net["root"]
+        rf = net["root_frame"]
+        frames = {root: (np.array(rf["origin"]), np.array(rf["u"]),
+                         np.array(rf["v"]))}
+        folds = net["folds"]
+        pending = deque(folds)
+        while pending:
+            fold = pending.popleft()
+            a, b = fold["a"], fold["b"]
+            if a in frames and b in frames:
+                continue
+            if a not in frames and b not in frames:
+                pending.append(fold)      # parent not folded yet
+                continue
+            if a in frames:
+                parent, child = a, b
+                p_edge, c_edge = fold["a_edge"], fold["b_edge"]
+            else:
+                parent, child = b, a
+                p_edge, c_edge = fold["b_edge"], fold["a_edge"]
+            c_normal = next(f["normal"] for f in net["facets"]
+                            if f["fid"] == child)
+            frames[child] = _child_frame(frames[parent], p_edge, c_edge,
+                                         np.array(c_normal))
+        for facet in net["facets"]:
+            frame = frames[facet["fid"]]
+            for tri in facet["tris"]:
+                triangles.append(_frame_map(frame, tri))
+        n_facets += len(net["facets"])
+
+    if not triangles:
+        raise SystemExit("reconstruct: no triangles in the unfold metadata")
+    verts = np.vstack(triangles)
+    # round like the sheet export: full float64 coordinates survive an
+    # STL round trip badly (float32 quantisation)
+    verts = np.round(verts, 3)
+    # Deduplicate vertices ourselves instead of handing the rounded
+    # soup to trimesh's process()/validate(): rounding collapses
+    # nearly-degenerate sliver triangles, and trimesh's repair pass
+    # then flips the winding of large numbers of neighbouring faces
+    # (observed: 43% inverted on teardrop-hollow --unfold-no-merge,
+    # volume off by 5x). np.unique with return_inverse gives a compact
+    # vertex table plus per-corner indices, so every face keeps its
+    # vertex order - and therefore its orientation - exactly as
+    # computed by the fold-back.
+    uverts, idx = np.unique(verts, axis=0, return_inverse=True)
+    idx = idx.reshape(-1)
+    faces = idx.reshape(-1, 3)
+    # drop triangles that collapsed onto an edge or point through
+    # rounding (an edge collapse: removing the zero-area faces it
+    # creates keeps the surface closed)
+    good = ((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2])
+            & (faces[:, 0] != faces[:, 2]))
+    mesh = trimesh.Trimesh(vertices=uverts, faces=faces[good],
+                           process=False)
+    mesh.remove_unreferenced_vertices()
+
+    ext = model_out.suffix.lower()
+    if ext not in (".stl", ".obj", ".ply"):
+        raise SystemExit(
+            f"Unsupported model format '{ext}' - use stl, obj or ply.")
+    model_out.parent.mkdir(parents=True, exist_ok=True)
+    mesh.export(model_out)
+    print(f"Reconstructed {n_facets} facet(s) from "
+          f"{len(data['nets'])} net(s) "
+          f"({len(mesh.faces)} triangles, watertight: "
+          f"{bool(mesh.is_watertight)}).")
+    print(f"Model: {mesh.extents[0]:.1f} x {mesh.extents[1]:.1f} x "
+          f"{mesh.extents[2]:.1f} mm written to {model_out}")
+
+
 def run(args) -> None:
     """--unfold entry point (dispatched from slicer.main)."""
     mesh = slicer.load_mesh(str(args.input), args.scale, args.height)
-    facets, nets, folds, cuts, _face2facet = unfold_mesh(
+    facets, nets, folds, cuts, face2facet = unfold_mesh(
         mesh, merge=not args.unfold_no_merge)
 
     def edge_length(_a, _b, vi, vj) -> float:
@@ -715,6 +925,7 @@ def run(args) -> None:
     sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
                          args.margin)
     formats = args.format if isinstance(args.format, list) else [args.format]
+    n_files = 0
     for k, sheet_nets in enumerate(sheets, start=1):
         for fmt in formats:
             out = args.output_dir / f"unfold-{k:02d}.{fmt}"
@@ -724,5 +935,13 @@ def run(args) -> None:
             else:
                 export_dxf(out, sheet_nets, args.sheet_width,
                            args.sheet_height)
+            n_files += 1
             print(f"Sheet {k}: {len(sheet_nets)} net(s) -> {out}")
-    print(f"Done: {len(sheets)} sheet(s) in {args.output_dir}/")
+    # reconstruction metadata: lets --reconstruct fold the nets back
+    # into the 3D model without the original mesh
+    _write_meta(args.output_dir / META_NAME, mesh, facets, nets, folds,
+                face2facet)
+    # count written files, not layouts: every layout is exported once
+    # per format (svg + dxf = two files per sheet)
+    print(f"Done: {len(sheets)} sheet(s) x {len(formats)} format(s) = "
+          f"{n_files} file(s) in {args.output_dir}/")

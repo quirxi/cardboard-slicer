@@ -2377,6 +2377,9 @@ def main(argv=None):
         if args.interlock:
             raise SystemExit(
                 _("--reconstruct cannot be combined with --interlock."))
+        if args.unfold:
+            raise SystemExit(
+                _("--reconstruct cannot be combined with --unfold."))
         if args.input:
             raise SystemExit(
                 _("Give either an input mesh or --reconstruct, not both."))
@@ -2390,6 +2393,14 @@ def main(argv=None):
             # belongs when the sheets live outside the default out dir
             model_out = args.reconstruct / "reconstructed.stl"
         meta = _read_sheet_meta(args.reconstruct)
+        if (args.reconstruct / "unfold-meta.json").exists():
+            # Unfold sheets carry their reconstruction metadata (fold
+            # graph, facet frames, triangulation) in one JSON file next
+            # to the sheets - delegate to the module that produced it.
+            import unfold
+            unfold.reconstruct_run(args, model_out,
+                                   args.reconstruct / "unfold-meta.json")
+            return
         if meta and meta.get("mode") == "interlock":
             # Interlock sheets carry their own reconstruction plan in the
             # per-part data-cs attributes / XDATA - delegate to the module
