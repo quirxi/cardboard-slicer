@@ -18,7 +18,7 @@ jobs:
           - { name: cone, path: tests/cone/cone.stl }
           - { name: hourglass, path: tests/hourglass/hourglass.stl }
           - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }
-          - { name: teardrop, path: tests/teardrop/teardrop.stl }
+          - { name: teardrop-lamp, path: tests/teardrop-lamp/teardrop-lamp.stl }
           # Parameter variations on the cube: oblique families, kerf,
           # DXF round trip and single-part export.
           - { name: cube-angle60, path: tests/cube/cube.stl, angle: 60 }
