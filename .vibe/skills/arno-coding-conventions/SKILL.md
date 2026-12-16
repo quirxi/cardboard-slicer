@@ -40,6 +40,14 @@ user-invocable: false
 - C++: Boost Library gerne verwenden.
 - Multiplattform von Anfang an mitdenken (Pfade, Zeilenenden, Compiler-Flags; CMake mit Platform-Checks).
 
+## Plattformunabhängigkeit
+
+- Alles muss auch **ohne GitHub und ohne besondere Voraussetzungen** funktionieren: lokal im Dateisystem, in einfachen Editoren und mit Standard-Werkzeugen. GitHub (Rendering, CI, Issues) ist eine Möglichkeit, nie eine Voraussetzung.
+- Markdown plattformneutral schreiben; GitHub-spezifisches Verhalten (automatisch generierte Anker, Alerts, Mermaid etc.) nur mit Fallback, der auch ohne GitHub funktioniert (z. B. explizite HTML-Anker `<a id="..."></a>` fürs Inhaltsverzeichnis).
+- Dokumentation zusätzlich lokal prüfen (z. B. retext, pandoc, `glow`) – nicht nur das GitHub-Rendering anschauen.
+- Programm: keine harte Abhängigkeit von GitHub-Infrastruktur; CI ergänzt lokale Tests, ersetzt sie aber nie.
+- Optionale Abhängigkeiten graceful behandeln: Programm läuft auch ohne sie weiter und meldet, was fehlt (wie `ezdxf` für DXF).
+
 ## Tests
 
 - Während der Entwicklung **immer gleichzeitig Unit-Tests** schreiben, die die einzelnen Programmteile automatisch testen.
