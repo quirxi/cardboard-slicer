@@ -809,3 +809,6 @@ msgstr "--reduce-faces kann nicht mit --interlock kombiniert werden."
 
 msgid "Reduce the mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles) and write INPUT-<pct>pct.stl; standalone, or before --unfold to unfold the low-poly mesh; not with --interlock or --reconstruct"
 msgstr "Reduziert das Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck) und schreibt INPUT-<pct>pct.stl; eigenständig, oder vor --unfold, um das Low-Poly-Mesh zu unfolden; nicht mit --interlock oder --reconstruct"
+
+msgid "--unfold: place the nets with the simple left-to-right shelf layout instead of the real nesting (debugging aid)"
+msgstr "--unfold: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe)"
