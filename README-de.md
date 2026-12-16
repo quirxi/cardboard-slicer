@@ -228,6 +228,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-joints` | Kreuzungs-Stil: `half` = gestaffelte Halbtiefen-Nuten, die jede Kreuzung komplett füllen (Standard), `through` = klassische Durchgangsnuten mit kleiner Lücke je Kreuzung | `half` |
 | `--unfold` | Unfold-Modus: faltet ein Low-Poly-Mesh in ein Papercraft-Netz mit Berg-/Tal-Falzlinien, Klebetabs und Kantennummern statt es in Schichten zu schneiden (siehe [Unfold-Modus](#unfold-modus-papercraft-netze)); nicht kombinierbar mit `--interlock` | aus |
 | `--unfold-no-merge` | `--unfold`: jedes Dreieck bleibt eine eigene Facette statt koplanarer Nachbarn zu größeren Teilen zu verschmelzen (exakte Rekonstruktion, viele mehr Falzlinien) | aus |
+| `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
@@ -539,8 +540,11 @@ Low-Poly heißt: wasserdichte Meshes mit einigen hundert bis wenigen
 Tausend Faces. Die Teile werden geschnitten, die Falze geritzt und die
 nummerierten Kanten verklebt. Stark gekrümmte Flächen (Röhren, Kugeln)
 lassen sich nicht ohne Selbstüberschneidung des Netzes flach legen –
-zusätzliche Schnitte lösen das (geplant: `--unfold-cuts FILE` für das
-manuelle Übersteuern der automatischen Schnittausswahl).
+standardmäßig löst das der Slicer automatisch: Faltkanten werden in
+zusätzliche Schnitte umgewandelt, bis jedes Netz unter
+`--unfold-max-overlap` bleibt (1 % der jeweiligen Netzfläche; `0`
+deaktiviert die Zusatzschnitte). Manuelles Übersteuern der automatischen
+Schnittausswahl ist geplant (`--unfold-cuts FILE`).
 
 <a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung

@@ -217,6 +217,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-joints` | Crossing joint style: `half` = staggered half-depth slots that fill every crossing completely (default), `through` = classic through-slots that leave a small gap at each crossing | `half` |
 | `--unfold` | Unfold mode: fold a low-poly mesh into a papercraft net with mountain/valley fold lines, glue tabs and numbered edges instead of slicing it into layers (see [Unfold mode](#unfold-mode-papercraft-nets)); not combinable with `--interlock` | off |
 | `--unfold-no-merge` | `--unfold`: keep every triangle as its own facet instead of merging coplanar neighbours into larger pieces (exact reconstruction, many more fold lines) | off |
+| `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
@@ -517,9 +518,11 @@ same split appears as the layers `UNFOLD_CUT`, `UNFOLD_TAB`,
 Low-poly means watertight meshes with a few hundred to a few thousand
 faces: the parts are cut, the folds are scored and the numbered edges
 are glued together. Strongly curved surfaces (tubes, spheres) cannot
-flatten without the net overlapping itself – additional cuts resolve
-that (planned: `--unfold-cuts FILE` for manual override of the
-automatic cut selection).
+flatten without the net overlapping itself – by default the slicer
+resolves that automatically: fold edges are converted into extra cuts
+until every net stays below `--unfold-max-overlap` (1 % of the net's
+own area; `0` disables the extra cuts). Manual override of the automatic
+cut selection is planned (`--unfold-cuts FILE`).
 
 <a id="verify-by-folding-back"></a>
 ### Verify by folding back

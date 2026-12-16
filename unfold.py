@@ -39,6 +39,7 @@ import trimesh
 from shapely.affinity import affine_transform as _affine
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
 
@@ -348,6 +349,16 @@ def _rigid_map(src_a, src_b, dst_a, dst_b) -> tuple[np.ndarray, np.ndarray]:
     return rot, trans
 
 
+def _fold_kind(parent: Facet, child: Facet) -> str:
+    """Mountain/valley of a shared edge seen from OUTSIDE the model: a
+    convex edge (the child facet's centre lies BEHIND the parent's
+    plane, like every cube corner) folds as a mountain. Convexity is a
+    property of the facet pair, not of the direction the tree was
+    walked - both roles agree on it."""
+    convex = float(parent.normal @ (child.origin - parent.origin)) < 0
+    return "mountain" if convex else "valley"
+
+
 def flatten_component(root_fid: int, facets: list[Facet],
                       fold_map: dict[int, list[tuple]],
                       vertices: np.ndarray) -> Net:
@@ -413,17 +424,187 @@ def flatten_component(root_fid: int, facets: list[Facet],
             # like every cube corner) folds as a mountain when the
             # printed/outside side stays outwards.
             seg = net.transform(other_fid, cl)
-            convex = float(parent.normal @ (child.origin - parent.origin)) < 0
             net.folds.append((tuple(seg[0]), tuple(seg[1]),
-                              "mountain" if convex else "valley"))
+                              _fold_kind(parent, child)))
             queue.append(other_fid)
     return net
 
 
-def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True):
-    """Full pipeline: facets -> spanning tree -> nets.
+def _net_conflicts(net: Net) -> list:
+    """Exact self-overlap pairs of a net: (area, fid_a, fid_b), area > 0.
 
-    Returns (facets, nets, folds, cuts, face2facet).
+    The bbox index (STRtree) keeps this fast even for nets with
+    thousands of facets; only genuinely overlapping pairs pay for an
+    intersection test.
+    """
+    fids = list(net.polys)
+    geoms = [net.polys[f] for f in fids]
+    tree = STRtree(geoms)
+    conflicts: list = []
+    for i, fid in enumerate(fids):
+        for j in tree.query(geoms[i]):
+            j = int(j)
+            if j <= i:
+                continue
+            area = float(geoms[i].intersection(geoms[j]).area)
+            if area > 1e-6:
+                conflicts.append((area, fid, fids[j]))
+    return conflicts
+
+
+def _rebuild_net_folds(net: Net, facets: list[Facet], folds: list,
+                       vertices: np.ndarray) -> None:
+    """Recompute net.folds (geometry + kind) from the net's tree.
+
+    Used after a net was split: the surviving fold edges are exactly
+    the global folds with both ends inside the net; a tree walk from
+    the net's root re-derives each fold's net-frame segment and its
+    mountain/valley kind (convexity of the facet pair - orientation
+    independent).
+    """
+    net.folds = []
+    fids = set(net.facets)
+    adj: dict[int, list] = {}
+    for ida, idb, vi, vj in folds:
+        if ida in fids and idb in fids:
+            adj.setdefault(ida, []).append((idb, vi, vj))
+            adj.setdefault(idb, []).append((ida, vi, vj))
+    root = net.facets[0]
+    seen = {root}
+    queue = deque([root])
+    while queue:
+        cur = queue.popleft()
+        for other, vi, vj in adj.get(cur, ()):
+            if other in seen:
+                continue
+            seen.add(other)
+            child = facets[other]
+            seg = net.transform(other, child.local2d(vertices[[vi, vj]]))
+            net.folds.append((tuple(seg[0]), tuple(seg[1]),
+                              _fold_kind(facets[cur], child)))
+            queue.append(other)
+
+
+def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
+                   cuts: list, vertices: np.ndarray, max_overlap: float,
+                   max_iter: int = 200) -> int:
+    """Convert fold edges into extra cuts until the nets lie flat.
+
+    A single spanning tree cannot flatten strongly curved surfaces
+    without self-overlap: some surface regions land on top of each
+    other. Cutting ONE more fold edge splits the net into two
+    independently laid pieces and removes every overlap pair whose
+    tree path crossed that edge.
+
+    Greedy loop: score the candidate fold edges of the worst net by
+    the total area of the overlap pairs they separate (the tree paths
+    of the largest pairs are traced), cut the best-scoring edge,
+    repeat until EVERY net's overlap is below max_overlap (fraction
+    of that net's own area) or no overlapping pair is left. Every extra cut
+    later becomes a glued joint (tabs + edge numbers), so fewer,
+    well-chosen cuts matter.
+
+    Returns the number of extra cuts. Each iteration removes one fold
+    edge, so the loop always terminates.
+    """
+    n_extra = 0
+    for _ in range(max_iter):
+        conflicts = {id(net): _net_conflicts(net) for net in nets}
+
+        def _excess(net: Net) -> float:
+            # overlap area above this net's personal budget; every
+            # piece must be physically cuttable, so the check is per
+            # net - a global sum would let one badly folded net hide
+            # behind all the clean ones
+            total = sum(a for a, _, _ in conflicts[id(net)])
+            return total - max_overlap * sum(p.area for p in net.polys.values())
+
+        # dust-level overlap (sub-mm^2 slivers) never justifies a cut
+        if all(_excess(net) <= 1e-3 for net in nets):
+            break
+        # split the net that overshoots its budget the most first
+        net = max(nets, key=_excess)
+        conf = conflicts[id(net)]
+        fids = set(net.facets)
+        net_folds = [f for f in folds if f[0] in fids and f[1] in fids]
+        if not net_folds:
+            break        # nothing left to split (should not happen)
+        adj: dict[int, list] = {}
+        for k, (ida, idb, _vi, _vj) in enumerate(net_folds):
+            adj.setdefault(ida, []).append((idb, k))
+            adj.setdefault(idb, []).append((ida, k))
+        # score fold edges by the overlap area of the conflict pairs
+        # they separate; tracing only the largest pairs keeps this
+        # cheap while still pointing at the congested region
+        weight: dict[int, float] = {}
+        for area, fa, fb in sorted(conf, reverse=True)[:32]:
+            prev = {fa: None}
+            queue = deque([fa])
+            while queue and fb not in prev:
+                cur = queue.popleft()
+                for other, k in adj.get(cur, ()):
+                    if other not in prev:
+                        prev[other] = (cur, k)
+                        queue.append(other)
+            if fb not in prev:
+                continue     # pair lives in different nets already
+            node = fb
+            while prev[node] is not None:
+                node, k = prev[node]
+                weight[k] = weight.get(k, 0.0) + area
+        if not weight:
+            break
+        best_k = max(weight, key=lambda k: weight[k])
+        edge = net_folds[best_k]
+        folds.remove(edge)
+        cuts.append(edge)
+        # the component on the idb side becomes its own net: it keeps
+        # its already-flattened geometry (rigid placements stay valid),
+        # only re-anchored at the origin for tidy packing bounds
+        side: list = []
+        seen = {idb}
+        queue = deque([idb])
+        while queue:
+            cur = queue.popleft()
+            side.append(cur)
+            for other, k in adj.get(cur, ()):
+                if k != best_k and other not in seen:
+                    seen.add(other)
+                    queue.append(other)
+        new = Net()
+        move = None
+        for fid in side:
+            poly = net.polys[fid]
+            if move is None:
+                b = poly.bounds
+                move = np.array([-b[0], -b[1]])
+            rot, trans = net.placement[fid]
+            new.polys[fid] = shapely_transform(poly, np.eye(2), move)
+            new.placement[fid] = (rot, trans + move)
+            new.facets.append(fid)
+        for fid in side:
+            del net.polys[fid]
+            del net.placement[fid]
+        net.facets = [f for f in net.facets if f not in seen]
+        nets.append(new)
+        _rebuild_net_folds(net, facets, folds, vertices)
+        _rebuild_net_folds(new, facets, folds, vertices)
+        n_extra += 1
+    # report the exact residual overlap instead of the BFS running sum
+    for net in nets:
+        net.overlap = sum(a for a, _, _ in _net_conflicts(net))
+    return n_extra
+
+
+def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
+                max_overlap: float = 0.01):
+    """Full pipeline: facets -> spanning tree -> nets (-> extra cuts).
+
+    max_overlap: allowed self-overlap as a fraction of the net area;
+    more fold edges are converted to cuts until the nets stay below it
+    (0 disables the extra cuts).
+
+    Returns (facets, nets, folds, cuts, face2facet, n_extra_cuts).
     """
     facets, face2facet = build_facets(mesh, merge=merge)
     connections = facet_connections(mesh, face2facet)
@@ -447,8 +628,12 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True):
         seen.add(root)
         nets.append(flatten_component(root, facets, fold_map,
                                       mesh.vertices))
+    n_extra = 0
+    if max_overlap > 0:
+        n_extra = reduce_overlap(nets, facets, folds, cuts,
+                                 mesh.vertices, max_overlap)
     add_tabs_and_numbers(nets, facets, cuts, mesh.vertices)
-    return facets, nets, folds, cuts, face2facet
+    return facets, nets, folds, cuts, face2facet, n_extra
 
 
 # ---------------------------------------------------------------------------
@@ -888,6 +1073,16 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
                 "a": int(ida), "b": int(idb),
                 "a_edge": [[float(x), float(y)] for x, y in ea],
                 "b_edge": [[float(x), float(y)] for x, y in eb],
+                # meta v3: the TRUE shared 3D edge (in vi, vj order - the
+                # same order as a_edge/b_edge). Anchoring each child at
+                # its true edge keeps the fold-back free of accumulated
+                # drift: anchoring at the parent's mapped edge instead
+                # compounds the facets' bow deviation along the tree
+                # path (mm-scale on strongly bowed models, and the drift
+                # field depends on the tree shape - extra overlap cuts
+                # re-root the sub nets and changed it).
+                "edge3d": [[float(c) for c in mesh.vertices[v]]
+                           for v in (vi, vj)],
             })
         nets_json.append({
             "root": int(net.facets[0]),
@@ -900,7 +1095,7 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
             "facets": facets_json,
             "folds": folds_json,
         })
-    meta = {"mode": "unfold", "version": 2, "nets": nets_json}
+    meta = {"mode": "unfold", "version": 3, "nets": nets_json}
     path.write_text(json.dumps(meta), encoding="utf-8")
 
 
@@ -953,6 +1148,54 @@ def _child_frame(parent_frame: tuple, parent_edge, child_edge,
             abs(float(np.dot(u, u) - 1.0)) > 1e-9:
         raise SystemExit(
             _("reconstruct: child frame is not orthonormal"))
+    return origin, u, v
+
+
+def _anchored_child_frame(child_edge, edge3d: np.ndarray,
+                          child_normal: np.ndarray) -> tuple:
+    """Pose a facet exactly on its fitted plane at its TRUE 3D edge.
+
+    Unlike _child_frame (which anchors the child at the parent's
+    mapped edge and thereby compounds bow drift along the fold path),
+    this anchors the child directly at the true shared edge stored in
+    meta v3: the pose is path independent, so cutting extra fold edges
+    (overlap resolution) cannot change the reconstruction.
+
+    The true edge does not lie exactly in the child's fitted plane
+    (merged facets bow off it), so the frame maps the child's local
+    edge onto the edge's projection onto that plane; the residual
+    off-plane component stays local to the facet and never grows.
+    """
+    c = np.asarray(child_edge, dtype=float)
+    e3 = np.asarray(edge3d, dtype=float)
+    n = np.asarray(child_normal, dtype=float)
+    n = n / float(np.linalg.norm(n))
+    d3 = e3[1] - e3[0]
+    w = d3 - n * float(d3 @ n)          # edge projected into the plane
+    length2 = float(w @ w)
+    if length2 < 1e-18:
+        raise SystemExit(_("reconstruct: degenerate fold edge"))
+    d_local = c[1] - c[0]
+    # the local edge length matches the in-plane edge length; compare
+    # against the projection (the true edge carries the facet's bow)
+    if abs(float(np.linalg.norm(d_local)) - np.sqrt(length2)) \
+            > 1e-4 * max(1.0, np.sqrt(length2)):
+        raise SystemExit(
+            _("reconstruct: fold edge length differs between the sides"))
+    what = w / np.sqrt(length2)
+    # solve a*u + b*(n x u) = w_hat for the local edge direction
+    # (a, b) = d_local / |d_local|: u = a*w_hat - b*(n x w_hat)
+    a = float(d_local[0])
+    b = float(d_local[1])
+    llen = float(a * a + b * b)
+    u = (a * what - b * np.cross(n, what)) / llen
+    u = u - n * float(u @ n)
+    norm_u = float(np.linalg.norm(u))
+    if norm_u < 1e-12:
+        raise SystemExit(_("reconstruct: child frame is degenerate"))
+    u = u / norm_u
+    v = np.cross(n, u)
+    origin = e3[0] - (c[0, 0] * u + c[0, 1] * v)
     return origin, u, v
 
 
@@ -1060,10 +1303,18 @@ def reconstruct_run(args, model_out, meta_path) -> None:
             else:
                 parent, child = b, a
                 p_edge, c_edge = fold["b_edge"], fold["a_edge"]
-            c_normal = next(f["normal"] for f in net["facets"]
-                            if f["fid"] == child)
-            frames[child] = _child_frame(frames[parent], p_edge, c_edge,
-                                         np.array(c_normal))
+            c_normal = np.array(next(f["normal"] for f in net["facets"]
+                                     if f["fid"] == child))
+            if "edge3d" in fold:
+                # meta v3: anchor the child at its TRUE shared 3D edge
+                # instead of the parent's mapped edge - bow deviations
+                # then stay local to each facet instead of compounding
+                # along the fold path (path-independent poses)
+                frames[child] = _anchored_child_frame(
+                    c_edge, np.asarray(fold["edge3d"]), c_normal)
+            else:
+                frames[child] = _child_frame(frames[parent], p_edge,
+                                             c_edge, c_normal)
         for facet in net["facets"]:
             frame = frames[facet["fid"]]
             ids = facet.get("tris_idx")
@@ -1137,8 +1388,9 @@ def run(args) -> None:
     """--unfold entry point (dispatched from slicer.main)."""
     _setup_lang(args.lang)
     mesh = slicer.load_mesh(str(args.input), args.scale, args.height)
-    facets, nets, folds, cuts, face2facet = unfold_mesh(
-        mesh, merge=not args.unfold_no_merge)
+    facets, nets, folds, cuts, face2facet, n_extra = unfold_mesh(
+        mesh, merge=not args.unfold_no_merge,
+        max_overlap=args.unfold_max_overlap / 100.0)
 
     def edge_length(_a, _b, vi, vj) -> float:
         return float(np.linalg.norm(mesh.vertices[vi] - mesh.vertices[vj]))
@@ -1152,6 +1404,14 @@ def run(args) -> None:
     n_tabs = sum(len(net.tabs) for net in nets)
     print(_("Unfolded {inp}: {f} facets, {n} net(s)").format(
         inp=args.input, f=len(facets), n=len(nets)))
+    if n_extra:
+        net_area = sum(sum(p.area for p in net.polys.values())
+                       for net in nets)
+        total_overlap = sum(net.overlap for net in nets)
+        print(_("Overlap: {n} extra cut(s) to keep the nets flat "
+                "(self-overlap {pct:.1f} % of the net area).").format(
+                    n=n_extra,
+                    pct=100.0 * total_overlap / max(net_area, 1e-9)))
     print(_("Fold length {fl:.1f} mm ({m} mountain / {v} valley), "
             "cut length {cl:.1f} mm, {t} glue tab(s), {c} numbered "
             "glue edge(s)").format(fl=fold_len, m=n_mtn, v=n_val,
