@@ -94,11 +94,28 @@ def output_path(args, input_path: Path, pct: float) -> Path:
 
 
 def run(args) -> None:
-    """Run the face reduction from the CLI.
+    """Run the standalone face reduction from the CLI.
 
     Args:
         args: Parsed arguments (``input``, ``reduce_faces``, optional
             ``model``/``output_dir``).
+    """
+    reduce_to_file(args)
+
+
+def reduce_to_file(args) -> Path:
+    """Reduce ``args.input`` by ``args.reduce_faces`` and write it.
+
+    Shared by the standalone ``--reduce-faces`` mode and the
+    ``--unfold --reduce-faces`` combination (where unfold then works
+    on the written low-poly mesh).
+
+    Args:
+        args: Parsed arguments (``input``, ``reduce_faces``, optional
+            ``model``/``output_dir``).
+
+    Returns:
+        The path of the written reduced mesh.
     """
     _setup_lang(args.lang)
 
@@ -125,3 +142,4 @@ def run(args) -> None:
                 "surface."))
     elif not reduced.is_watertight:
         print(_("WARNING: the reduced mesh is not watertight."))
+    return out_path
