@@ -14,7 +14,137 @@ core structure (see [Interlock mode](#interlock-mode-slot-together-plates)).
 
 A German version of this document is available in [README-de.md](README-de.md).
 
+<a id="contents"></a>
+## Contents
+
+- [How it works](#how-it-works)
+  - [Layering mode (`--layer`)](#layering-mode---layer)
+  - [Interlocking mode (`--interlock`)](#interlocking-mode---interlock)
+  - [Unfolding mode (`--unfold`)](#unfolding-mode---unfold)
+- [Installation](#installation)
+- [Usage](#usage)
+  - [Important parameters](#important-parameters)
+  - [Examples](#examples)
+- [Interlock mode (slot-together plates)](#interlock-mode-slot-together-plates)
+  - [Reconstructing interlock sheets](#reconstructing-interlock-sheets)
+  - [Verify by reconstructing](#verify-by-reconstructing)
+  - [Verify the reconstruction automatically](#verify-the-reconstruction-automatically)
+  - [Color convention for laser software](#color-convention-for-laser-software)
+- [Unfold mode (papercraft nets)](#unfold-mode-papercraft-nets)
+  - [Verify by folding back](#verify-by-folding-back)
+- [Cutting notes](#cutting-notes)
+- [Translations (i18n)](#translations-i18n)
+- [Tests](#tests)
+
+<a id="how-it-works"></a>
+## How it works
+
+Cardboard Slicer has three modes, selected with one flag each:
+
+| Mode | Flag | What it produces |
+| --- | --- | --- |
+| Layering | `--layer` | stacked horizontal layers, glued over dowels (default when no mode flag is given) |
+| Interlocking | `--interlock` | two families of weaving plates held together by slots - no glue needed |
+| Unfolding | `--unfold` | a papercraft net with fold lines, glued back into a hollow shell |
+
+Every mode exports real laser-ready sheets and comes with `--reconstruct`,
+which rebuilds a 3D model from the exported sheets - so you can verify the
+result on screen before spending cardboard. Each subsection below shows the
+source model first and what the mode + `--reconstruct` make of it.
+
+<a id="layering-mode---layer"></a>
+### Layering mode (`--layer`)
+
+![Layering: source model](docs/images/how-layering-before.png)
+
+![Layering: reconstructed from the sheets](docs/images/how-layering-after.png)
+
+Source: `tests/teardrop-lamp/teardrop-lamp.stl` - produced with
+`--layer --thickness 5 --scale 0.6` and rebuilt with `--reconstruct`.
+
+The model is cut into horizontal slices of cardboard; registration holes
+align the stack while gluing, labels encode the layer order and are hidden
+after assembly. The pipeline in detail:
+
+1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
+2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
+   the result is closed polygons with holes (e.g. through-openings).
+3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
+   keeping the outer dimensions correct after cutting.
+4. **Nesting** – shelf packing (largest parts first, several rotation angles)
+   plus a relocation pass: parts from crowded sheets are moved into free space
+   on other sheets using exact contour-level placement, including the hollow
+   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
+   if a part does not fit, the program aborts with a clear message. Several
+   packing strategies (different part orderings and relocation settings) run
+   in parallel worker processes (`--workers`, default: all cores minus 2,
+   up to 8 strategies);
+   the layout with the fewest sheets wins, and ties keep the default strategy
+   so results stay reproducible.
+5. **Registration holes** – the layers are drilled automatically (`--no-holes`
+   turns this off) in one or more **segments**: solid rotationally symmetric bodies (circular,
+   cavity-free cross sections) get a single dowel, everything else – including
+   hollow rotationally symmetric bodies, where a single off-centre dowel would
+   let the layers tilt out of the stacking plane – a pair of holes as far apart as
+   possible. Each segment is carried by a contiguous run of layers; where the
+   model changes too much (overhangs, narrowing tip), the next segment starts at
+   the last drilled layer of the previous one – the **transition layer carries
+   both hole sets**, so the new dowels anchor in the lower stack. The dowels
+   never emerge on the visible surface: the first and last segments end one
+   layer inside the outer faces, and every segment start rests on the material
+   of the layer below – dowel ends stay buried in blind holes even where a
+   layer overhangs the one beneath it, so the glued model's surface stays
+   completely hole-free. The bottom/top layers are aligned by hand. The console
+   prints every segment with its dowel length (segment height). Layers that no
+   segment covers are reported and must be aligned by hand when gluing.
+   `--hole-position` overrides the automatic placement with a fixed position.
+   Parts may still be rotated on the sheet for a denser packing – during
+   assembly each part is aligned by sliding it onto the dowels.
+6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
+   **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
+   Labels are planned so they **disappear after assembly**: each label sits in
+   the area that the neighbouring layer covers (fallback: anywhere on the
+   contour, with a console note). The topmost layer's label goes to the hidden
+   underside by default (`--top-label underside`): the layer is cut mirrored,
+   its label text ends in ` u`, and it must be glued label-down.
+   With `--layers` only the selected layers are exported (holes stay at the
+   position computed from the full model, so re-cut parts fit the same dowels);
+   with `--single-parts` each part becomes its own numbered file without a
+   sheet, ready for scripted laser workflows.
+
+<a id="interlocking-mode---interlock"></a>
+### Interlocking mode (`--interlock`)
+
+![Interlocking: source model](docs/images/how-interlocking-before.png)
+
+![Interlocking: reconstructed from the sheets](docs/images/how-interlocking-after.png)
+
+Source: `tests/teardrop-hollow/teardrop_hollow.stl` - produced with
+`--interlock --thickness 5 --scale 0.6` and rebuilt with `--reconstruct`.
+
+Two families of (usually vertical) plates weave together in staggered
+half-depth slots that fill every crossing completely - the reconstruction
+above shows the slot grid the model is cut into. Assembly needs no glue;
+details and assembly instructions: [Interlock mode](#interlock-mode-slot-together-plates).
+
+<a id="unfolding-mode---unfold"></a>
+### Unfolding mode (`--unfold`)
+
+![Unfolding: source model](docs/images/how-unfolding-before.png)
+
+![Unfolding: reconstructed from the sheets](docs/images/how-unfolding-after.png)
+
+Source: `tests/t-rex-blocky/t-rex-blocky.stl` - produced with `--unfold`
+and rebuilt with `--reconstruct`.
+
+A low-poly mesh is cut open and unfolded into flat nets with
+mountain/valley fold lines, glue tabs and numbered edges - papercraft
+style. Score the fold lines, cut the nets, fold and glue: the result is
+a hollow shell of the original shape. Details: [Unfold mode](#unfold-mode-papercraft-nets).
+
+<a id="installation"></a>
 ## Installation
+
 
 A virtual environment is recommended (mandatory on Arch/EndeavourOS, since the
 system Python is protected by PEP 668):
@@ -36,6 +166,7 @@ The `ezdxf` dependency is only needed for DXF output/input: if you only
 generate SVG sheets (or reconstruct from SVG files), the program runs
 without it and reports how to install it if a DXF feature is used.
 
+<a id="usage"></a>
 ## Usage
 
 ```bash
@@ -60,6 +191,7 @@ With `--reconstruct` no input mesh is needed – the tool rebuilds a model
 from previously exported SVG or DXF sheets (see [Verify by
 reconstructing](#verify-by-reconstructing)).
 
+<a id="important-parameters"></a>
 ### Important parameters
 
 | Parameter | Meaning | Default |
@@ -76,6 +208,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--top-label` | Where the topmost layer's label goes: `underside` cuts the top layer mirrored so the label is engraved on the hidden underside (glue it label-down; both cardboard surfaces should look alike), `visible` keeps it readable after assembly, `none` omits it | `underside` |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
+| `--layer` | Run in layering mode explicitly (stacked horizontal layers); this is the default when neither `--interlock` nor `--unfold` is given; not combinable with `--interlock` or `--unfold` | off |
 | `--interlock` | Interlock mode: cut the model into two families of weaving plates instead of stacked layers (see [Interlock mode](#interlock-mode-slot-together-plates)); not combinable with `--holes`, `--hole-position`, `--layers`, `--reconstruct` or `--top-label` values other than `underside` | off |
 | `--interlock-angle` | Azimuth angle between the two plate families in degrees; 90 = classic cross | `90` |
 | `--interlock-tilt` | Tilt of each plate family out of the vertical, e.g. `10,-15` | `0,0` |
@@ -96,6 +229,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
 | `--version` | Show version and exact code state (git commit) and exit | – |
 
+<a id="examples"></a>
 ### Examples
 
 Cone from 2 mm cardboard, scaled to 150 mm height, with registration holes:
@@ -149,56 +283,7 @@ Low-poly bunny as papercraft net, both formats:
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
-## How it works
-
-![Layering](docs/images/layers.png)
-
-1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
-2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
-   the result is closed polygons with holes (e.g. through-openings).
-3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
-   keeping the outer dimensions correct after cutting.
-4. **Nesting** – shelf packing (largest parts first, several rotation angles)
-   plus a relocation pass: parts from crowded sheets are moved into free space
-   on other sheets using exact contour-level placement, including the hollow
-   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
-   if a part does not fit, the program aborts with a clear message. Several
-   packing strategies (different part orderings and relocation settings) run
-   in parallel worker processes (`--workers`, default: all cores minus 2,
-   up to 8 strategies);
-   the layout with the fewest sheets wins, and ties keep the default strategy
-   so results stay reproducible.
-5. **Registration holes** – the layers are drilled automatically (`--no-holes`
-   turns this off) in one or more **segments**: solid rotationally symmetric bodies (circular,
-   cavity-free cross sections) get a single dowel, everything else – including
-   hollow rotationally symmetric bodies, where a single off-centre dowel would
-   let the layers tilt out of the stacking plane – a pair of holes as far apart as
-   possible. Each segment is carried by a contiguous run of layers; where the
-   model changes too much (overhangs, narrowing tip), the next segment starts at
-   the last drilled layer of the previous one – the **transition layer carries
-   both hole sets**, so the new dowels anchor in the lower stack. The dowels
-   never emerge on the visible surface: the first and last segments end one
-   layer inside the outer faces, and every segment start rests on the material
-   of the layer below – dowel ends stay buried in blind holes even where a
-   layer overhangs the one beneath it, so the glued model's surface stays
-   completely hole-free. The bottom/top layers are aligned by hand. The console
-   prints every segment with its dowel length (segment height). Layers that no
-   segment covers are reported and must be aligned by hand when gluing.
-   `--hole-position` overrides the automatic placement with a fixed position.
-   Parts may still be rotated on the sheet for a denser packing – during
-   assembly each part is aligned by sliding it onto the dowels.
-6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
-   **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
-   Labels are planned so they **disappear after assembly**: each label sits in
-   the area that the neighbouring layer covers (fallback: anywhere on the
-   contour, with a console note). The topmost layer's label goes to the hidden
-   underside by default (`--top-label underside`): the layer is cut mirrored,
-   its label text ends in ` u`, and it must be glued label-down.
-   With `--layers` only the selected layers are exported (holes stay at the
-   position computed from the full model, so re-cut parts fit the same dowels);
-   with `--single-parts` each part becomes its own numbered file without a
-   sheet, ready for scripted laser workflows.
-
+<a id="interlock-mode-slot-together-plates"></a>
 ## Interlock mode (slot-together plates)
 
 ![Interlock](docs/images/interlock.png)
@@ -273,6 +358,7 @@ view along the A planes:              view along the B planes:
   automatically with a console note; every crossing is guaranteed to be
   slotted in both plates.
 
+<a id="reconstructing-interlock-sheets"></a>
 ### Reconstructing interlock sheets
 
 `--reconstruct DIR` also works on interlock exports – the tool detects the
@@ -304,6 +390,7 @@ matches that model's volume and stays inside the original bounds. The
 GitHub Actions workflow `.github/workflows/interlock-reconstruct.yml` runs
 this for all `tests/` models, oblique angles, kerf, DXF and single parts.
 
+<a id="verify-by-reconstructing"></a>
 ### Verify by reconstructing
 
 The cut sheets contain every layer contour plus its label – enough information
@@ -342,6 +429,7 @@ python3 slicer.py --reconstruct out --model check.stl
 The console prints the number of reconstructed layers, missing layers and the
 bounding box of the result.
 
+<a id="verify-the-reconstruction-automatically"></a>
 ### Verify the reconstruction automatically
 
 `tests/check_reconstruction.py ORIGINAL RECONSTRUCTED --thickness T` aligns the
@@ -354,6 +442,7 @@ when the reconstruction differs from the original by nothing but the staircase
 request for the models in `tests/`: slice (`--kerf 0 --holes`) →
 `--reconstruct` → check.
 
+<a id="color-convention-for-laser-software"></a>
 ### Color convention for laser software
 
 Assignment is done via colors, so it works independently of the software:
@@ -404,6 +493,7 @@ blue. In Inkscape both additionally appear as layers “CUT (cut)” and
 engraving in the laser software, convert text to paths (*Object to Path*) if
 needed.
 
+<a id="unfold-mode-papercraft-nets"></a>
 ## Unfold mode (papercraft nets)
 
 With `--unfold` a low-poly mesh is turned into a foldable 2D net
@@ -434,6 +524,7 @@ until every net stays below `--unfold-max-overlap` (1 % of the net's
 own area; `0` disables the extra cuts). Manual override of the automatic
 cut selection is planned (`--unfold-cuts FILE`).
 
+<a id="verify-by-folding-back"></a>
 ### Verify by folding back
 
 Like the other two modes, unfold writes reconstruction metadata
@@ -452,6 +543,7 @@ surfaces, and the fold-back integrates that bow (about 1.5 mm drift on
 its own facet and reconstructs exactly – at the price of many more fold
 lines.
 
+<a id="cutting-notes"></a>
 ## Cutting notes
 
 - **Labels**: engrave or cut with low power (treat the blue layer/group as its own
@@ -465,6 +557,7 @@ lines.
 - Models should be **watertight** (“Make Manifold” / “3D-Print Toolbox” in Blender
   or `trimesh.repair`), otherwise contours may be missing.
 
+<a id="translations-i18n"></a>
 ## Translations (i18n)
 
 Messages use gettext. The source language is English; the German catalog lives in
@@ -477,6 +570,7 @@ catalog with:
 msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardboard_slicer.po
 ```
 
+<a id="tests"></a>
 ## Tests
 
 ```bash
@@ -486,14 +580,17 @@ python3 slicer.py --reconstruct out --model check.stl  # rebuilds the model from
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # audits an interlock export against a recomputed plan
 python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # round trip: interlock export -> --reconstruct -> geometry check
-python3 tests/check_unfold.py tests/t-rex/t-rex.stl   # unfold audit + fold-back via --reconstruct
+python3 tests/check_unfold.py tests/t-rex-blocky/t-rex-blocky.stl   # unfold audit + fold-back via --reconstruct
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
 
-`tests/teardrop/` (solid teardrop prototype) and `tests/teardrop-hollow/`
+`tests/teardrop-lamp/` (solid teardrop prototype) and `tests/teardrop-hollow/`
 (hollow droplet lying on its side) hold real-world stress-test models for
 packing quality, nesting speed and registration-hole placement; see the
 README in each directory. `tests/bunny-lowpoly/` is a real 402-face scan
-of a bunny for the unfold mode, and `python3 tests/make_test_models.py`
-also generates `tests/t-rex/`, a blocky 364-face T-Rex unfold target.
+of a bunny for the unfold mode, and `tests/t-rex/` is a real scanned
+low-poly T-Rex (50 000 triangles) as a heavy unfold benchmark.
+`python3 tests/make_test_models.py` generates the synthetic models
+including `tests/t-rex-blocky/`, a blocky 364-face T-Rex that stays
+fast enough for day-to-day unfold checks.

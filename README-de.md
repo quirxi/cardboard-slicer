@@ -14,7 +14,145 @@ Grundstruktur (siehe [Interlock-Modus](#interlock-modus-steckplatten)).
 
 Die englische Original-Dokumentation findest du in [README.md](README.md).
 
+<a id="inhalt"></a>
+## Inhalt
+
+- [Funktionsweise](#funktionsweise)
+  - [Layering-Modus (`--layer`)](#layering-modus---layer)
+  - [Interlocking-Modus (`--interlock`)](#interlocking-modus---interlock)
+  - [Unfolding-Modus (`--unfold`)](#unfolding-modus---unfold)
+- [Installation](#installation)
+- [Nutzung](#nutzung)
+  - [Wichtige Parameter](#wichtige-parameter)
+  - [Beispiele](#beispiele)
+- [Interlock-Modus (Steckplatten)](#interlock-modus-steckplatten)
+  - [Interlock-Bögen rekonstruieren](#interlock-bögen-rekonstruieren)
+  - [Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)
+  - [Die Rekonstruktion automatisch überprüfen](#die-rekonstruktion-automatisch-überprüfen)
+  - [Farbkonvention für Lasersoftware](#farbkonvention-für-lasersoftware)
+- [Unfold-Modus (Papercraft-Netze)](#unfold-modus-papercraft-netze)
+  - [Rückfalten als Prüfung](#rückfalten-als-prüfung)
+- [Hinweise für den Zusammenschnitt](#hinweise-für-den-zusammenschnitt)
+- [Übersetzungen (i18n)](#übersetzungen-i18n)
+- [Tests](#tests)
+
+<a id="funktionsweise"></a>
+## Funktionsweise
+
+Cardboard Slicer hat drei Modi, jeweils mit einem Flag gewählt:
+
+| Modus | Flag | Ergebnis |
+| --- | --- | --- |
+| Layering | `--layer` | gestapelte horizontale Schichten, über Dübel verklebt (Default, wenn kein Modus-Flag angegeben ist) |
+| Interlocking | `--interlock` | zwei Familien ineinander gestecker Platten, durch Nuten zusammengehalten – ohne Kleben |
+| Unfolding | `--unfold` | ein Papercraft-Netz mit Falzlinien, wieder gefaltet zu einer hohlen Schale |
+
+Jeder Modus exportiert echte laserfertige Bögen und hat `--reconstruct`
+dazu, das aus den exportierten Bögen wieder ein 3D-Modell baut – so kann
+man das Ergebnis am Bildschirm prüfen, bevor Karton verbraucht wird. Jede
+Untersektion unten zeigt zuerst das Ausgangsmodell und dann, was der Modus
++ `--reconstruct` daraus machen.
+
+<a id="layering-modus---layer"></a>
+### Layering-Modus (`--layer`)
+
+![Layering: Ausgangsmodell](docs/images/how-layering-before.png)
+
+![Layering: aus den Bögen rekonstruiert](docs/images/how-layering-after.png)
+
+Quelle: `tests/teardrop-lamp/teardrop-lamp.stl` – erzeugt mit
+`--layer --thickness 5 --scale 0.6` und mit `--reconstruct` wieder zusammengesetzt.
+
+Das Modell wird in horizontale Kartonscheiben zerlegt; Passlöcher richten
+den Stapel beim Kleben aus, Labels kodieren die Schichtreihenfolge und
+verschwinden nach dem Zusammenbau. Die Pipeline im Detail:
+
+1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
+2. **Schneiden** – pro Schicht ein Schnitt in der Mittenebene (`z_min + (i + 0.5) * Dicke`),
+   Ergebnis sind geschlossene Polygone mit Löchern (z. B. Durchbrüche).
+3. **Kerf-Kompensation** – optional: Konturen werden um `kerf / 2` nach außen gebuffert,
+   Außendimensionen bleiben nach dem Schnitt korrekt.
+4. **Nesting** – Shelf-Packen (größte Teile zuerst, mehrere Drehwinkel) plus eine
+   Umlagerungsphase: Teile von vollen Bögen werden mit exakter Kontur-Kollision in
+   freie Flächen anderer Bögen verschoben – auch in den Hohlraum ringförmiger Teile.
+   Gefüllt wird von der Bogen-Oberkante nach unten. Passt ein Teil nicht, bricht das
+   Programm mit klarer Meldung ab. Mehrere Packstrategien (unterschiedliche
+   Teil-Reihenfolgen und Umlagerungs-Einstellungen) laufen parallel in
+   Worker-Prozessen (`--workers`, Standard: alle Kerne minus 2, bis zu
+   8 Strategien); das Layout mit den
+   wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
+   sind die Ergebnisse reproduzierbar.
+5. **Passlöcher** – die Schichten werden automatisch (`--no-holes` schaltet das
+   ab) in einem oder mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
+   (kreisförmige, hohlraumfreie Querschnitte) bekommen einen einzelnen Dübel,
+   alles andere – auch hohle rotationssymmetrische Körper, bei denen ein
+   einzelner außen liegender Dübel die Schichten aus der Stapel-Ebene kippen
+   ließe – ein Lochpaar mit möglichst großem Abstand. Jedes Segment wird von einem zusammenhängenden
+   Schichtbereich getragen; wo sich das Modell zu stark ändert (Überhänge,
+   schmal werdende Spitze), beginnt das nächste Segment auf der letzten gebohrten
+   Schicht des vorherigen – die **Übergangsschicht trägt beide Lochsätze**, damit
+   die neuen Dübel im unteren Stapel verankert sind. Die Dübel treten nie auf
+   der sichtbaren Oberfläche aus: das erste und letzte Segment enden eine
+   Schicht innerhalb der Außenflächen, und jeder Segmentanfang liegt auf dem
+   Material der Schicht darunter – die Dübelenden bleiben auch dort in
+   Blindlöchern vergraben, wo eine Schicht über die darunterliegende übersteht,
+   die Oberfläche des verklebten Modells bleibt komplett lochfrei. Boden- und
+   Deckfläche werden von Hand ausgerichtet. Die Konsole gibt jedes
+   Segment mit seiner Dübellänge (Segmenthöhe) aus. Schichten, die kein Segment
+   abdeckt, werden gemeldet und müssen ausgerichtet geklebt werden.
+   `--hole-position` überschreibt die automatische Platzierung mit fester
+   Position. Für ein dichteres Packing dürfen Teile auf dem Bogen gedreht
+   werden – beim Zusammenbau richten sie sich über die Dowels aus.
+6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
+   **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
+   Beschriftungen werden so geplant, dass sie nach dem Zusammenbau **verschwinden**:
+   jedes Label sitzt in der Fläche, die die Nachbarschicht verdeckt (Ausweich:
+   irgendwo auf der Kontur, mit Hinweis in der Konsole). Das Label der obersten
+   Schicht landet standardmäßig auf der verdeckten Unterseite
+   (`--top-label underside`): die Schicht wird gespiegelt geschnitten, ihr
+   Labeltext endet auf ` u`, und sie muss mit dem Label nach unten geklebt
+   werden.
+   Mit `--layers` werden nur die gewählten Ebenen exportiert (die Passlöcher
+   bleiben an der aus dem Gesamtmodell berechneten Position, damit Nachschnitt-
+   Teile auf dieselben Dowels passen); mit `--single-parts` wird jedes Teil als
+   eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
+   Laser-Workflows.
+
+<a id="interlocking-modus---interlock"></a>
+### Interlocking-Modus (`--interlock`)
+
+![Interlocking: Ausgangsmodell](docs/images/how-interlocking-before.png)
+
+![Interlocking: aus den Bögen rekonstruiert](docs/images/how-interlocking-after.png)
+
+Quelle: `tests/teardrop-hollow/teardrop_hollow.stl` – erzeugt mit
+`--interlock --thickness 5 --scale 0.6` und mit `--reconstruct` wieder zusammengesetzt.
+
+Zwei Familien (meist senkrechter) Platten greifen in gestaffelten
+Halbtiefen-Nuten ineinander, die jede Kreuzung komplett ausfüllen – die
+Rekonstruktion oben zeigt das Nutengitter, in das das Modell geschnitten
+wird. Der Zusammenbau braucht keinen Kleber; Details und
+Montageanleitung: [Interlock-Modus](#interlock-modus-steckplatten).
+
+<a id="unfolding-modus---unfold"></a>
+### Unfolding-Modus (`--unfold`)
+
+![Unfolding: Ausgangsmodell](docs/images/how-unfolding-before.png)
+
+![Unfolding: aus den Bögen rekonstruiert](docs/images/how-unfolding-after.png)
+
+Quelle: `tests/t-rex-blocky/t-rex-blocky.stl` – erzeugt mit `--unfold`
+und mit `--reconstruct` wieder zusammengesetzt.
+
+Ein Low-Poly-Mesh wird geschnitten und zu flachen Netzen entfaltet – mit
+Berg-/Tal-Falzlinien, Klebetabs und nummerierten Kanten, wie im
+Papercraft. Falzlinien ritzen, Netze ausschneiden, falten und kleben:
+heraus kommt eine hohle Schale der Originalform. Details:
+[Unfold-Modus](#unfold-modus-papercraft-netze).
+
+<a id="installation"></a>
 ## Installation
+
 
 Empfohlen ist eine virtuelle Umgebung (unter Arch/EndeavourOS zwingend, da das
 systemweite Python über PEP 668 geschützt ist):
@@ -38,6 +176,7 @@ SVG-Bögen erzeugt (oder aus SVG-Dateien rekonstruiert), kommt auch ohne sie
 aus; bei Nutzung einer DXF-Funktion meldet das Programm, wie sie zu
 installieren ist.
 
+<a id="nutzung"></a>
 ## Nutzung
 
 ```bash
@@ -63,6 +202,7 @@ Mit `--reconstruct` wird kein Eingabe-Mesh benötigt – das Werkzeug baut aus
 einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 (siehe [Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)).
 
+<a id="wichtige-parameter"></a>
 ### Wichtige Parameter
 
 | Parameter | Bedeutung | Standard |
@@ -79,6 +219,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--top-label` | Wo das Label der obersten Schicht landet: `underside` schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (mit dem Label nach unten kleben; beide Kartonflächen sollten gleich aussehen), `visible` lässt es nach dem Zusammenbau lesbar, `none` lässt es weg | `underside` |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
+| `--layer` | Layering-Modus explizit anfordern (gestapelte horizontale Schichten); das ist der Default, wenn weder `--interlock` noch `--unfold` angegeben ist; nicht kombinierbar mit `--interlock` oder `--unfold` | aus |
 | `--interlock` | Interlock-Modus: zerlegt das Modell in zwei Familien ineinander gesteckter Platten statt in gestapelte Schichten (siehe [Interlock-Modus](#interlock-modus-steckplatten)); nicht kombinierbar mit `--holes`, `--hole-position`, `--layers`, `--reconstruct` und `--top-label`-Werten außer `underside` | aus |
 | `--interlock-angle` | Azimut-Winkel zwischen den beiden Plattenfamilien in Grad; 90 = klassisches Kreuz | `90` |
 | `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
@@ -99,6 +240,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--lang` | Sprache der Ausgaben: `auto`, `en`, `de` | `auto` |
 | `--version` | Version und exakten Codezustand (Git-Commit) anzeigen und beenden | – |
 
+<a id="beispiele"></a>
 ### Beispiele
 
 Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
@@ -152,61 +294,7 @@ Low-Poly-Hase als Papercraft-Netz, beide Formate:
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
-## Funktionsweise
-
-![Layering](docs/images/layers.png)
-
-1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
-2. **Schneiden** – pro Schicht ein Schnitt in der Mittenebene (`z_min + (i + 0.5) * Dicke`),
-   Ergebnis sind geschlossene Polygone mit Löchern (z. B. Durchbrüche).
-3. **Kerf-Kompensation** – optional: Konturen werden um `kerf / 2` nach außen gebuffert,
-   Außendimensionen bleiben nach dem Schnitt korrekt.
-4. **Nesting** – Shelf-Packen (größte Teile zuerst, mehrere Drehwinkel) plus eine
-   Umlagerungsphase: Teile von vollen Bögen werden mit exakter Kontur-Kollision in
-   freie Flächen anderer Bögen verschoben – auch in den Hohlraum ringförmiger Teile.
-   Gefüllt wird von der Bogen-Oberkante nach unten. Passt ein Teil nicht, bricht das
-   Programm mit klarer Meldung ab. Mehrere Packstrategien (unterschiedliche
-   Teil-Reihenfolgen und Umlagerungs-Einstellungen) laufen parallel in
-   Worker-Prozessen (`--workers`, Standard: alle Kerne minus 2, bis zu
-   8 Strategien); das Layout mit den
-   wenigsten Bögen gewinnt, bei Gleichstand bleibt die Standard-Strategie – damit
-   sind die Ergebnisse reproduzierbar.
-5. **Passlöcher** – die Schichten werden automatisch (`--no-holes` schaltet das
-   ab) in einem oder mehreren **Segmenten** gebohrt: massive rotationssymmetrische Körper
-   (kreisförmige, hohlraumfreie Querschnitte) bekommen einen einzelnen Dübel,
-   alles andere – auch hohle rotationssymmetrische Körper, bei denen ein
-   einzelner außen liegender Dübel die Schichten aus der Stapel-Ebene kippen
-   ließe – ein Lochpaar mit möglichst großem Abstand. Jedes Segment wird von einem zusammenhängenden
-   Schichtbereich getragen; wo sich das Modell zu stark ändert (Überhänge,
-   schmal werdende Spitze), beginnt das nächste Segment auf der letzten gebohrten
-   Schicht des vorherigen – die **Übergangsschicht trägt beide Lochsätze**, damit
-   die neuen Dübel im unteren Stapel verankert sind. Die Dübel treten nie auf
-   der sichtbaren Oberfläche aus: das erste und letzte Segment enden eine
-   Schicht innerhalb der Außenflächen, und jeder Segmentanfang liegt auf dem
-   Material der Schicht darunter – die Dübelenden bleiben auch dort in
-   Blindlöchern vergraben, wo eine Schicht über die darunterliegende übersteht,
-   die Oberfläche des verklebten Modells bleibt komplett lochfrei. Boden- und
-   Deckfläche werden von Hand ausgerichtet. Die Konsole gibt jedes
-   Segment mit seiner Dübellänge (Segmenthöhe) aus. Schichten, die kein Segment
-   abdeckt, werden gemeldet und müssen ausgerichtet geklebt werden.
-   `--hole-position` überschreibt die automatische Platzierung mit fester
-   Position. Für ein dichteres Packing dürfen Teile auf dem Bogen gedreht
-   werden – beim Zusammenbau richten sie sich über die Dowels aus.
-6. **Export** – DXF und SVG mit einheitlicher Farbkonvention und Inkscape-Ebenen:
-   **Rot = schneiden (`CUT`), Blau = gravieren/markieren (`LABEL`)**, Maße in mm.
-   Beschriftungen werden so geplant, dass sie nach dem Zusammenbau **verschwinden**:
-   jedes Label sitzt in der Fläche, die die Nachbarschicht verdeckt (Ausweich:
-   irgendwo auf der Kontur, mit Hinweis in der Konsole). Das Label der obersten
-   Schicht landet standardmäßig auf der verdeckten Unterseite
-   (`--top-label underside`): die Schicht wird gespiegelt geschnitten, ihr
-   Labeltext endet auf ` u`, und sie muss mit dem Label nach unten geklebt
-   werden.
-   Mit `--layers` werden nur die gewählten Ebenen exportiert (die Passlöcher
-   bleiben an der aus dem Gesamtmodell berechneten Position, damit Nachschnitt-
-   Teile auf dieselben Dowels passen); mit `--single-parts` wird jedes Teil als
-   eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
-   Laser-Workflows.
-
+<a id="interlock-modus-steckplatten"></a>
 ## Interlock-Modus (Steckplatten)
 
 ![Interlock](docs/images/interlock.png)
@@ -283,6 +371,7 @@ Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
   werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
   garantiert in beiden Platten genutet.
 
+<a id="interlock-bögen-rekonstruieren"></a>
 ### Interlock-Bögen rekonstruieren
 
 `--reconstruct DIR` funktioniert auch mit Interlock-Exporten – das Werkzeug
@@ -317,6 +406,7 @@ Volumen entspricht und im Original-Bounds bleibt. Der GitHub-Actions-Workflow
 `.github/workflows/interlock-reconstruct.yml` führt das für alle `tests/`-
 Modelle, schräge Winkel, kerf, DXF und Einzelteile aus.
 
+<a id="rekonstruktion-als-prüfung"></a>
 ### Rekonstruktion als Prüfung
 
 Die geschnittenen Bögen enthalten jede Schichtkontur samt Beschriftung – genug
@@ -358,6 +448,7 @@ python3 slicer.py --reconstruct out --model check.stl
 Die Konsole gibt die Anzahl rekonstruierter Schichten, fehlende Schichten und
 die Bounding-Box des Ergebnisses aus.
 
+<a id="die-rekonstruktion-automatisch-überprüfen"></a>
 ### Die Rekonstruktion automatisch überprüfen
 
 `tests/check_reconstruction.py ORIGINAL RECONSTRUIERT --thickness T` richtet
@@ -370,6 +461,7 @@ GitHub-Actions-Workflow `.github/workflows/reconstruct.yml` führt genau das bei
 ejedem Push und Pull Request für die Modelle in `tests/` aus: Slicen
 (`--kerf 0 --holes`) → `--reconstruct` → Check.
 
+<a id="farbkonvention-für-lasersoftware"></a>
 ### Farbkonvention für Lasersoftware
 
 Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
@@ -422,6 +514,7 @@ legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT (cut)“ und
 „LABEL (engrave)“; Software ohne Ebenen-Unterstützung liest nur die Farben. Für
 Textgravur in der Lasersoftware ggf. *Objekt in Pfad* wandeln.
 
+<a id="unfold-modus-papercraft-netze"></a>
 ## Unfold-Modus (Papercraft-Netze)
 
 Mit `--unfold` wird ein Low-Poly-Mesh in ein faltbares 2D-Netz verwandelt
@@ -453,6 +546,7 @@ zusätzliche Schnitte umgewandelt, bis jedes Netz unter
 deaktiviert die Zusatzschnitte). Manuelles Übersteuern der automatischen
 Schnittausswahl ist geplant (`--unfold-cuts FILE`).
 
+<a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
 
 Wie die anderen beiden Modi schreibt der Unfold-Modus
@@ -472,6 +566,7 @@ Bow (rund 1,5 mm Drift bei `tests/teardrop-hollow`). `--unfold-no-merge`
 lässt jedes Dreieck als eigene Facette und rekonstruiert exakt – um den
 Preis deutlich mehr Falzlinien.
 
+<a id="hinweise-für-den-zusammenschnitt"></a>
 ## Hinweise für den Zusammenschnitt
 
 - **Beschriftung** mit gravieren/schwach schneiden (blaue Layer/Gruppe als eigene
@@ -485,6 +580,7 @@ Preis deutlich mehr Falzlinien.
 - Modelle sollten **wasserdicht** sein („Make Manifold“/„3D-Print-Toolbox“ in Blender
   oder `trimesh.repair`), sonst können Konturen fehlen.
 
+<a id="übersetzungen-i18n"></a>
 ## Übersetzungen (i18n)
 
 Die Ausgaben verwenden gettext. Quellsprache ist Englisch; der deutsche Katalog
@@ -497,6 +593,7 @@ Katalog neu übersetzen mit:
 msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardboard_slicer.po
 ```
 
+<a id="tests"></a>
 ## Tests
 
 ```bash
@@ -506,15 +603,17 @@ python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # Round-Trip: Interlock-Export -> --reconstruct -> Geometrieprüfung
-python3 tests/check_unfold.py tests/t-rex/t-rex.stl   # Unfold-Audit + Rückfaltung via --reconstruct
+python3 tests/check_unfold.py tests/t-rex-blocky/t-rex-blocky.stl   # Unfold-Audit + Rückfaltung via --reconstruct
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
 
-`tests/teardrop/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
+`tests/teardrop-lamp/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
 (hohler, auf der Seite liegender Tropfen) enthalten Praxis-Stresstestmodelle für
 Packqualität, Nesting-Geschwindigkeit und Passloch-Platzierung; siehe README im
 jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan
-eines Hasen für den Unfold-Modus, und `python3 tests/make_test_models.py`
-generiert außerdem `tests/t-rex/`, ein kastigen 364-Faces-T-Rex als
-Unfold-Ziel.
+eines Hasen für den Unfold-Modus, und `tests/t-rex/` ist ein echter gescannter
+Low-Poly-T-Rex (50 000 Dreiecke) als schweres Unfold-Benchmark.
+`python3 tests/make_test_models.py` generiert die synthetischen Modelle,
+darunter `tests/t-rex-blocky/`, ein kastiger 364-Faces-T-Rex, der für
+tägliche Unfold-Prüfungen schnell genug bleibt.

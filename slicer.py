@@ -2289,6 +2289,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Manual registration hole position(s) in model "
                                "coordinates as x,y; two positions separated by ';' "
                                "(overrides the automatic placement)"))
+    parser.add_argument("--layer", action="store_true",
+                        help=_("Run in layering mode explicitly (stacked "
+                               "horizontal layers). This is the default when "
+                               "neither --interlock nor --unfold is given"))
     parser.add_argument("--interlock", action="store_true",
                         help=_("Build a slot-together model from two families "
                                "of (usually vertical) plates that weave "
@@ -2380,6 +2384,9 @@ def main(argv=None):
     setup_i18n(_detect_lang(argv))
     args = build_parser().parse_args(argv)
 
+    if args.layer and (args.interlock or args.unfold):
+        raise SystemExit(
+            _("--layer cannot be combined with --interlock or --unfold."))
     if args.reconstruct:
         if args.interlock:
             raise SystemExit(

@@ -17,8 +17,8 @@ jobs:
           # hollow cylinder (rotationally symmetric + central cavity),
           # hourglass (steep overhangs from both sides), teardrops.
           - { name: cone, path: tests/cone/cone.stl }
-          - { name: teardrop, path: tests/teardrop/teardrop.stl }
-          - { name: teardrop-hollow, path: tests/teardrop-hollow/TeardropHollow.stl }
+          - { name: teardrop-lamp, path: tests/teardrop-lamp/teardrop-lamp.stl }
+          - { name: teardrop-hollow, path: tests/teardrop-hollow/teardrop_hollow.stl }
           - { name: sphere, path: tests/sphere/sphere.stl }
           - { name: cube, path: tests/cube/cube.stl }
           - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }

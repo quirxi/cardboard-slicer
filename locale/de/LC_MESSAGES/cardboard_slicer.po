@@ -776,3 +776,9 @@ msgstr "Überlappung: {n} zusätzliche(r) Schnitt(e), damit die Netze flach blei
 
 msgid "PCT"
 msgstr "PCT"
+
+msgid "--layer cannot be combined with --interlock or --unfold."
+msgstr "--layer kann nicht mit --interlock oder --unfold kombiniert werden."
+
+msgid "Run in layering mode explicitly (stacked horizontal layers). This is the default when neither --interlock nor --unfold is given"
+msgstr "Layering-Modus explizit ausführen (gestapelte horizontale Schichten). Das ist der Default, wenn weder --interlock noch --unfold angegeben ist"
