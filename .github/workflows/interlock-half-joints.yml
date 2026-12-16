@@ -20,7 +20,7 @@ jobs:
           # Real shapes: the end state (filled crossings, no interpenetration)
           # is enforced hard; assembly sweeps may warn (silhouette-dependent).
           - { name: teardrop-lamp, path: tests/teardrop-lamp/teardrop-lamp.stl, angle: 90, tilt: "0,0" }
-          - { name: teardrop-hollow, path: tests/teardrop-hollow/TeardropHollow.stl, angle: 90, tilt: "0,0" }
+          - { name: teardrop-hollow, path: tests/teardrop-hollow/teardrop_hollow.stl, angle: 90, tilt: "0,0" }
     steps:
       - uses: actions/checkout@v4
 
