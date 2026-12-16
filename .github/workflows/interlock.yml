@@ -20,7 +20,7 @@ jobs:
           - { name: hollow-cylinder, path: tests/hollow-cylinder/hollow-cylinder.stl }
           # Teardrop: plate planes split into many components that share
           # (layer, z) - guards the phase-2 part-identity in nest().
-          - { name: teardrop, path: tests/teardrop/teardrop.stl }
+          - { name: teardrop-lamp, path: tests/teardrop-lamp/teardrop-lamp.stl }
           # Parameter variations on the cube: oblique families and kerf.
           - { name: cube-angle60, path: tests/cube/cube.stl, angle: 60 }
           - { name: cube-angle120, path: tests/cube/cube.stl, angle: 120 }
