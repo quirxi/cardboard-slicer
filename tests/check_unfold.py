@@ -165,6 +165,18 @@ def verify_reconstruct(orig, rec_path: Path, max_bow: float,
     if not bowed and dist > 0.05:
         fail(f"reconstructed surface deviates by {dist:.4f} mm "
              f"(> 0.05 mm)")
+    # watertightness is topological: bow drift cannot open the surface,
+    # so a closed original must always reconstruct closed (hairline
+    # seam cracks from rounding were the historical cause here)
+    if orig.is_watertight and not rec.is_watertight:
+        import networkx as nx
+        u, c = np.unique(rec.edges_sorted, axis=0, return_counts=True)
+        open_edges = u[c == 1]
+        loops = (nx.number_connected_components(
+            nx.Graph(list(map(tuple, open_edges))))) \
+            if len(open_edges) else 0
+        fail(f"reconstructed mesh is not watertight ({len(open_edges)} "
+             f"open edge(s) in {loops} boundary loop(s))")
     note = (" (report-only: merged facets bow up to "
             f"{max_bow:.2f} mm off their planes and the fold-back "
             "integrates that bow - use --unfold-no-merge for an exact "

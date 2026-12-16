@@ -837,6 +837,14 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
     stored outward normal - the fold angles are instructions, exactly
     like a papercraft folding guide - and NOT a replay of the flatten
     placements, so reconstruction independently verifies the unfold.
+
+    Meta version 2 also stores, per triangle, the ORIGINAL vertex
+    indices: the fold-back maps each facet through its own (slightly
+    bowed) plane, so copies of one physical vertex drift apart along
+    the seams - up to ~2x the facet bow along cut edges, where no fold
+    anchors them together. Knowing the original topology lets the
+    reconstruction collapse all copies of a vertex onto their mean,
+    which keeps the rebuilt mesh watertight for ANY bow magnitude.
     """
     faces_of: dict[int, list[int]] = {}
     for face, fid in enumerate(face2facet):
@@ -857,6 +865,11 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
                 "fid": int(fid),
                 "normal": [float(c) for c in f.normal],
                 "tris": tris,
+                # original vertex indices per triangle corner (meta v2):
+                # lets --reconstruct weld the drifted copies of one
+                # physical vertex back together exactly
+                "tris_idx": [[int(v) for v in mesh.faces[face]]
+                             for face in faces_of.get(fid, [])],
             })
         folds_json = []
         for ida, idb, vi, vj in folds:
@@ -887,7 +900,7 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
             "facets": facets_json,
             "folds": folds_json,
         })
-    meta = {"mode": "unfold", "version": 1, "nets": nets_json}
+    meta = {"mode": "unfold", "version": 2, "nets": nets_json}
     path.write_text(json.dumps(meta), encoding="utf-8")
 
 
@@ -943,6 +956,62 @@ def _child_frame(parent_frame: tuple, parent_edge, child_edge,
     return origin, u, v
 
 
+# vertices of the same mesh corner arriving via different fold paths
+# differ only by float noise, but the 3-decimal rounding below can
+# push them to opposite sides of a rounding boundary (0.001 mm apart)
+# - 0.002 mm safely catches those splits while being orders of
+# magnitude below any real geometric detail (mm-scale models)
+_WELD_EPS = 0.002
+
+
+def _weld_vertices(verts: np.ndarray, faces: np.ndarray,
+                   eps: float = _WELD_EPS) -> tuple:
+    """Merge vertices closer than eps mm into their cluster mean.
+
+    The exact np.unique dedup before this pass cannot join vertices
+    that the rounding split apart, which leaves hairline cracks along
+    the fold seams (observed: 442 open edges in 3 boundary loops on
+    the low-poly bunny). Union-find over KD-tree neighbour pairs
+    clusters the split copies; the cluster mean is snapped back onto
+    the 3-decimal export grid and re-deduplicated exactly, so the
+    exported mesh stays on its canonical coordinate grid.
+    """
+    from scipy.spatial import cKDTree
+
+    n = len(verts)
+    if n < 2:
+        return verts, faces
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b in cKDTree(verts).query_pairs(eps):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+    roots = np.array([find(i) for i in range(n)])
+    if np.array_equal(roots, np.arange(n)):
+        return verts, faces          # nothing to weld
+    order, first = np.unique(roots, return_index=True)
+    # cluster mean as representative (exact float, re-gridded below)
+    means = np.array([verts[roots == r].mean(axis=0) for r in order])
+    remap = np.full(n, -1, dtype=np.int64)
+    remap[order] = np.arange(len(order))
+    faces = remap[roots][faces.reshape(-1)].reshape(-1, 3)
+    # snap the means onto the export grid and dedup exactly (two
+    # cluster means can round onto the same grid point)
+    means = np.round(means, 3)
+    means, inv = np.unique(means, axis=0, return_inverse=True)
+    faces = inv[faces.reshape(-1)].reshape(-1, 3)
+    keep = ((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2])
+            & (faces[:, 0] != faces[:, 2]))
+    return means, faces[keep]
+
+
 def reconstruct_run(args, model_out, meta_path) -> None:
     """Rebuild the 3D model from unfolded sheets (called from
     slicer.main when --reconstruct finds unfold-meta.json).
@@ -954,12 +1023,21 @@ def reconstruct_run(args, model_out, meta_path) -> None:
     are then mapped through their facet frames and exported as one
     surface mesh - which should coincide with the original up to float
     noise, which is exactly what tests/check_unfold.py verifies.
+
+    Meta v2 stores the original vertex index of every triangle corner:
+    the fold-back maps each facet through its own (slightly bowed)
+    plane, so the copies of one physical vertex drift apart along the
+    seams (up to ~2x the facet bow across cut edges). Collapsing all
+    copies of a vertex onto their mean rebuilds the exact original
+    topology for any bow magnitude; metas without the indices fall
+    back to a small-tolerance proximity weld.
     """
     import trimesh
 
     _setup_lang(args.lang)
     data = json.loads(meta_path.read_text(encoding="utf-8"))
     triangles: list[np.ndarray] = []
+    tri_ids: list = []       # original vertex indices per corner (v2)
     n_facets = 0
     for net in data["nets"]:
         root = net["root"]
@@ -988,35 +1066,54 @@ def reconstruct_run(args, model_out, meta_path) -> None:
                                          np.array(c_normal))
         for facet in net["facets"]:
             frame = frames[facet["fid"]]
-            for tri in facet["tris"]:
+            ids = facet.get("tris_idx")
+            for k, tri in enumerate(facet["tris"]):
                 triangles.append(_frame_map(frame, tri))
+                tri_ids.append(None if ids is None else ids[k])
         n_facets += len(net["facets"])
 
     if not triangles:
         raise SystemExit(
             _("reconstruct: no triangles in the unfold metadata"))
-    verts = np.vstack(triangles)
     # round like the sheet export: full float64 coordinates survive an
     # STL round trip badly (float32 quantisation)
-    verts = np.round(verts, 3)
-    # Deduplicate vertices ourselves instead of handing the rounded
-    # soup to trimesh's process()/validate(): rounding collapses
-    # nearly-degenerate sliver triangles, and trimesh's repair pass
-    # then flips the winding of large numbers of neighbouring faces
-    # (observed: 43% inverted on teardrop-hollow --unfold-no-merge,
-    # volume off by 5x). np.unique with return_inverse gives a compact
-    # vertex table plus per-corner indices, so every face keeps its
-    # vertex order - and therefore its orientation - exactly as
-    # computed by the fold-back.
-    uverts, idx = np.unique(verts, axis=0, return_inverse=True)
-    idx = idx.reshape(-1)
-    faces = idx.reshape(-1, 3)
+    pts = np.round(np.vstack(triangles), 3)
+    if all(t is not None for t in tri_ids):
+        # structural weld (meta v2): all copies of one original vertex
+        # are one physical point - average them, then dedup exactly
+        ids = np.concatenate([np.asarray(t, dtype=np.int64)
+                              for t in tri_ids])
+        order = np.unique(ids)
+        remap = np.searchsorted(order, ids)
+        sums = np.zeros((len(order), 3))
+        np.add.at(sums, remap, pts)
+        counts = np.bincount(remap, minlength=len(order))
+        verts = np.round(sums / counts[:, None], 3)
+        uverts, inv = np.unique(verts, axis=0, return_inverse=True)
+        faces = inv[remap].reshape(-1, 3)
+    else:
+        # legacy meta (v1): dedup exactly, then proximity-weld the
+        # rounding-split copies
+        # Deduplicate vertices ourselves instead of handing the rounded
+        # soup to trimesh's process()/validate(): rounding collapses
+        # nearly-degenerate sliver triangles, and trimesh's repair pass
+        # then flips the winding of large numbers of neighbouring faces
+        # (observed: 43% inverted on teardrop-hollow --unfold-no-merge,
+        # volume off by 5x). np.unique with return_inverse gives a compact
+        # vertex table plus per-corner indices, so every face keeps its
+        # vertex order - and therefore its orientation - exactly as
+        # computed by the fold-back.
+        uverts, idx = np.unique(pts, axis=0, return_inverse=True)
+        idx = idx.reshape(-1)
+        faces = idx.reshape(-1, 3)
     # drop triangles that collapsed onto an edge or point through
     # rounding (an edge collapse: removing the zero-area faces it
     # creates keeps the surface closed)
     good = ((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2])
             & (faces[:, 0] != faces[:, 2]))
-    mesh = trimesh.Trimesh(vertices=uverts, faces=faces[good],
+    if not all(t is not None for t in tri_ids):
+        uverts, faces = _weld_vertices(uverts, faces[good])
+    mesh = trimesh.Trimesh(vertices=uverts, faces=faces,
                            process=False)
     mesh.remove_unreferenced_vertices()
 
