@@ -82,6 +82,8 @@ reconstructing](#verify-by-reconstructing)).
 | `--interlock-spacing` | Plane spacing per family in mm, e.g. `25` or `20,30` (two values = one per family) | `auto` |
 | `--interlock-adaptive` | Adaptive plane spacing in auto mode: planes follow the surface curvature; `FACTOR` 0..1 blends towards the uniform grid | off (`FACTOR` 1 when given without value) |
 | `--interlock-joints` | Crossing joint style: `half` = staggered half-depth slots that fill every crossing completely (default), `through` = classic through-slots that leave a small gap at each crossing | `half` |
+| `--unfold` | Unfold mode: fold a low-poly mesh into a papercraft net with mountain/valley fold lines, glue tabs and numbered edges instead of slicing it into layers (see [Unfold mode](#unfold-mode-papercraft-nets)); not combinable with `--interlock` | off |
+| `--unfold-no-merge` | `--unfold`: keep every triangle as its own facet instead of merging coplanar neighbours into larger pieces (exact reconstruction, many more fold lines) | off |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |
@@ -140,7 +142,15 @@ Slot-together model from 4 mm cardboard, plate families at 60 degrees:
 python3 slicer.py model.stl --thickness 4 --interlock --interlock-angle 60
 ```
 
+Low-poly bunny as papercraft net, both formats:
+
+```bash
+python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
+```
+
 ## How it works
+
+![Layering](docs/images/layers.png)
 
 1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
 2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
@@ -189,6 +199,8 @@ python3 slicer.py model.stl --thickness 4 --interlock --interlock-angle 60
    sheet, ready for scripted laser workflows.
 
 ## Interlock mode (slot-together plates)
+
+![Interlock](docs/images/interlock.png)
 
 With `--interlock` the model is not sliced into horizontal layers but cut
 along **two families of parallel planes** (azimuth `--interlock-angle`
@@ -390,6 +402,52 @@ blue. In Inkscape both additionally appear as layers “CUT (cut)” and
 “LABEL (engrave)”; software without layer support only reads the colors. For text
 engraving in the laser software, convert text to paths (*Object to Path*) if
 needed.
+
+## Unfold mode (papercraft nets)
+
+With `--unfold` a low-poly mesh is turned into a foldable 2D net
+(papercraft / Pepakura style): coplanar neighbours are merged into
+larger facets, the facets are unfolded into the plane with a minimal
+set of cuts, fold lines are marked as **mountain** or **valley**, glue
+tabs and matching edge numbers (the same number marks both sides of
+every glue edge) are added, and the nets are nested onto the sheets.
+
+![Unfold](docs/images/unfold.png)
+
+```bash
+python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
+```
+
+The SVG groups the output by operation – `cuts`, `tabs`,
+`fold-mountain`, `fold-valley` and `numbers` – so the laser software
+can assign different powers (cut through / score the folds). In DXF the
+same split appears as the layers `UNFOLD_CUT`, `UNFOLD_TAB`,
+`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` and `UNFOLD_TEXT`.
+
+Low-poly means watertight meshes with a few hundred to a few thousand
+faces: the parts are cut, the folds are scored and the numbered edges
+are glued together. Strongly curved surfaces (tubes, spheres) cannot
+flatten without the net overlapping itself – additional cuts resolve
+that (planned: `--unfold-cuts FILE` for manual override of the
+automatic cut selection).
+
+### Verify by folding back
+
+Like the other two modes, unfold writes reconstruction metadata
+(`unfold-meta.json` next to the sheets). `--reconstruct` folds the nets
+back along the fold graph – each facet frame is rebuilt from the shared
+3D edge and the stored facet normal, so the result is an independent
+check that the unfolding preserved the geometry:
+
+```bash
+python3 slicer.py --reconstruct out_unfold      # writes reconstructed.stl
+```
+
+Merged facets can bow slightly off their fitted plane on curved
+surfaces, and the fold-back integrates that bow (about 1.5 mm drift on
+`tests/teardrop-hollow`). `--unfold-no-merge` keeps every triangle as
+its own facet and reconstructs exactly – at the price of many more fold
+lines.
 
 ## Cutting notes
 
