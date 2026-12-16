@@ -30,6 +30,8 @@ from slicer; every unfold-specific decision lives in this module.
 from __future__ import annotations
 
 import json
+import math
+import os
 import sys
 from collections import deque
 from dataclasses import dataclass, field
@@ -849,10 +851,12 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
 
 
 def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
-                margin: float) -> list[list[tuple[Net, tuple[float, float]]]]:
-    """Simple left-to-right shelf placement per sheet (real nesting is a
-    later step). Returns sheets; each sheet is a list of (net, offset)."""
-    sheets: list[list[tuple[Net, tuple[float, float]]]] = [[]]
+                margin: float,
+                ) -> list[list[tuple[Net, tuple[float, float, float]]]]:
+    """Simple left-to-right shelf placement per sheet (debugging fallback
+    for --unfold-no-nest). Returns sheets; each sheet is a list of
+    (net, (dx, dy, rot)) - the shelf never rotates (rot is always 0)."""
+    sheets: list[list[tuple[Net, tuple[float, float, float]]]] = [[]]
     x, y, row_h = margin, margin, 0.0
     for net in nets:
         # bounds include the glue tabs: they must stay on the sheet too
@@ -865,23 +869,87 @@ def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
         if y + h + margin > sheet_h and sheets[-1]:
             sheets.append([])
             x, y, row_h = margin, margin, 0.0
-        sheets[-1].append((net, (x - b[0], y - b[1])))
+        sheets[-1].append((net, (x - b[0], y - b[1], 0.0)))
         x += w + margin
         row_h = max(row_h, h)
     return sheets
 
 
-def _svg_pts(coords, dx: float, dy: float, sheet_h: float) -> str:
+def layout_nets_nested(nets: list[Net], sheet_w: float, sheet_h: float,
+                       margin: float, workers: int = 0,
+                       ) -> list[list[tuple[Net, tuple[float, float, float]]]]:
+    """Nest the nets with the real nesting engine onto several sheets.
+
+    Each net's outline (facets plus glue tabs) is packed by
+    slicer.nest/nest_parallel - the same 8-strategy packer the layering
+    mode uses - so nets keep a real cutting gap (margin) and spill onto
+    more sheets instead of being squeezed together. Nets may be
+    rotated; the placement (dx, dy, rot) is applied to every net
+    element at export time.
+
+    Returns sheets; each sheet is a list of (net, (dx, dy, rot)).
+    """
+    wrappers = []
+    for i, net in enumerate(nets):
+        outline = unary_union(
+            [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
+        if outline.geom_type == "MultiPolygon":
+            # tabs can touch their facet only at a point, which unions
+            # into disconnected pieces; grow slightly until they fuse
+            # (the nesting footprint may be a hair conservative, which
+            # only widens the cutting gap)
+            for eps in (0.01, 0.1, 1.0):
+                outline = outline.buffer(eps)
+                if outline.geom_type != "MultiPolygon":
+                    break
+            else:  # truly disjoint net: pack its (safe) convex hull
+                outline = outline.convex_hull
+        wrappers.append(slicer.Part(0, 0.0, outline, tag=f"N{i:03d}"))
+    if workers > 1:
+        packed = slicer.nest_parallel(wrappers, sheet_w, sheet_h, margin,
+                                      workers)
+    else:
+        packed = slicer.nest(wrappers, sheet_w, sheet_h, margin, rotate=True)
+    sheets = []
+    for sheet in packed:
+        row = []
+        for placed in sheet.parts:
+            net = nets[int(placed.part.tag[1:])]
+            row.append((net, (placed.x, placed.y, placed.rot)))
+        sheets.append(row)
+    return sheets
+
+
+def _xform_rot(x: float, y: float, rot: float) -> tuple[float, float]:
+    """Rotate a net-frame point CCW about the origin.
+
+    Matches slicer.rotate_poly, so the net geometry lands exactly where
+    the nesting placed its outline.
+    """
+    if not rot:
+        return x, y
+    a = math.radians(rot)
+    ca, sa = math.cos(a), math.sin(a)
+    return x * ca - y * sa, x * sa + y * ca
+
+
+def _svg_pts(coords, dx: float, dy: float, sheet_h: float,
+             rot: float = 0.0) -> str:
     # SVG's y axis points down: the mirror maps our y-up net frame (the
     # view from OUTSIDE the model) into the display, so what you see is
     # the outside of the finished piece.
-    return " ".join(f"{x + dx:.3f},{sheet_h - (y + dy):.3f}"
-                    for x, y in coords)
+    pts = []
+    for x, y in coords:
+        xr, yr = _xform_rot(x, y, rot)
+        pts.append(f"{xr + dx:.3f},{sheet_h - (yr + dy):.3f}")
+    return " ".join(pts)
 
 
-def _svg_line(p1, p2, dx: float, dy: float, sheet_h: float) -> tuple:
-    return (p1[0] + dx, sheet_h - (p1[1] + dy),
-            p2[0] + dx, sheet_h - (p2[1] + dy))
+def _svg_line(p1, p2, dx: float, dy: float, sheet_h: float,
+              rot: float = 0.0) -> tuple:
+    (x1, y1), (x2, y2) = _xform_rot(*p1, rot), _xform_rot(*p2, rot)
+    return (x1 + dx, sheet_h - (y1 + dy),
+            x2 + dx, sheet_h - (y2 + dy))
 
 
 # default line styles; user-configurable options are a later step
@@ -899,21 +967,21 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     mountain folds (red dash-dot), valley folds (blue dashed) and the
     glue edge numbers."""
     cuts, tabs, mtn, val, nums = [], [], [], [], []
-    for net, (dx, dy) in sheet_nets:
+    for net, (dx, dy, rot) in sheet_nets:
         for poly in net.polys.values():
             for ring in [poly.exterior, *poly.interiors]:
                 cuts.append(
-                    f'<polyline points="{_svg_pts(ring.coords, dx, dy, sheet_h)}" '
+                    f'<polyline points="{_svg_pts(ring.coords, dx, dy, sheet_h, rot)}" '
                     f'fill="none" stroke="{_STYLES["cut"]["stroke"]}" '
                     f'stroke-width="{_STYLES["cut"]["width"]}"/>')
         for fid, tab, _seg, _num in net.tabs:
             tabs.append(
-                f'<polyline points="{_svg_pts(tab.exterior.coords, dx, dy, sheet_h)}" '
+                f'<polyline points="{_svg_pts(tab.exterior.coords, dx, dy, sheet_h, rot)}" '
                 f'fill="none" stroke="{_STYLES["tab"]["stroke"]}" '
                 f'stroke-width="{_STYLES["tab"]["width"]}"/>')
         for (_p1, _p2, kind) in net.folds:
             st = _STYLES[kind]
-            x1, y1, x2, y2 = _svg_line(_p1, _p2, dx, dy, sheet_h)
+            x1, y1, x2, y2 = _svg_line(_p1, _p2, dx, dy, sheet_h, rot)
             dash = (f' stroke-dasharray="{st["dash"]}"' if st["dash"]
                     else "")
             (mtn if kind == "mountain" else val).append(
@@ -923,13 +991,14 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
         for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
             # the number sits parallel to its edge; SVG's y axis points
             # down (the frame is mirrored), so the rotation is negated
-            x = tx + dx
-            y = sheet_h - (ty + dy)
+            txr, tyr = _xform_rot(tx, ty, rot)
+            x = txr + dx
+            y = sheet_h - (tyr + dy)
             # avoid a cosmetically odd "-0.0" for unrotated labels
-            rot = -angle if angle else 0.0
+            rot_t = -(angle + rot) if (angle or rot) else 0.0
             nums.append(
                 f'<text x="{x:.3f}" y="{y:.3f}" '
-                f'transform="rotate({rot:.1f} {x:.3f} {y:.3f})" '
+                f'transform="rotate({rot_t:.1f} {x:.3f} {y:.3f})" '
                 f'font-size="{_STYLES["number"]["size"]}" '
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
@@ -973,32 +1042,38 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     doc.layers.add("UNFOLD_TEXT", color=slicer.hex_to_aci("#555555"))
 
     def add_ring(ring, layer: str, dx: float, dy: float,
-                 closed: bool = True) -> None:
-        pts = [(round(x + dx, 3), round(y + dy, 3)) for x, y in ring.coords]
+                 rot: float = 0.0, closed: bool = True) -> None:
+        pts = []
+        for x, y in ring.coords:
+            xr, yr = _xform_rot(x, y, rot)
+            pts.append((round(xr + dx, 3), round(yr + dy, 3)))
         msp.add_lwpolyline(pts, dxfattribs={"layer": layer,
                                             "closed": closed})
 
-    for net, (dx, dy) in sheet_nets:
+    for net, (dx, dy, rot) in sheet_nets:
         for poly in net.polys.values():
-            add_ring(poly.exterior, "UNFOLD_CUT", dx, dy)
+            add_ring(poly.exterior, "UNFOLD_CUT", dx, dy, rot)
             for ring in poly.interiors:
-                add_ring(ring, "UNFOLD_CUT", dx, dy)
+                add_ring(ring, "UNFOLD_CUT", dx, dy, rot)
         for _fid, tab, _seg, _num in net.tabs:
-            add_ring(tab.exterior, "UNFOLD_TAB", dx, dy)
+            add_ring(tab.exterior, "UNFOLD_TAB", dx, dy, rot)
         for (p1, p2, kind) in net.folds:
             layer = ("UNFOLD_FOLD_MTN" if kind == "mountain"
                      else "UNFOLD_FOLD_VAL")
-            msp.add_line((round(p1[0] + dx, 3), round(p1[1] + dy, 3)),
-                         (round(p2[0] + dx, 3), round(p2[1] + dy, 3)),
+            (p1x, p1y), (p2x, p2y) = _xform_rot(*p1, rot), _xform_rot(*p2, rot)
+            msp.add_line((round(p1x + dx, 3), round(p1y + dy, 3)),
+                         (round(p2x + dx, 3), round(p2y + dy, 3)),
                          dxfattribs={"layer": layer})
         for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
-            # DXF is y-up: the edge-parallel rotation goes in directly
+            # DXF is y-up: the edge-parallel rotation plus the net's
+            # nesting rotation go in directly
+            txr, tyr = _xform_rot(tx, ty, rot)
             msp.add_text(
                 str(number),
                 dxfattribs={"layer": "UNFOLD_TEXT",
                             "height": _STYLES["number"]["size"],
-                            "rotation": round(angle, 1)},
-            ).set_placement((round(tx + dx, 3), round(ty + dy, 3)),
+                            "rotation": round(angle + rot, 1)},
+            ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)
 
@@ -1428,8 +1503,15 @@ def run(args) -> None:
                 "self-intersect.").format(o=total_overlap), file=sys.stderr)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
-                         args.margin)
+    if args.unfold_no_nest:
+        # legacy shelf placement (--unfold-no-nest): debugging aid and
+        # escape hatch for degenerate single nets
+        sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
+                             args.margin)
+    else:
+        workers = args.workers or max(1, (os.cpu_count() or 2) - 2)
+        sheets = layout_nets_nested(nets, args.sheet_width,
+                                    args.sheet_height, args.margin, workers)
     formats = args.format if isinstance(args.format, list) else [args.format]
     n_files = 0
     for k, sheet_nets in enumerate(sheets, start=1):
