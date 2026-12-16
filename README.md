@@ -134,8 +134,9 @@ details and assembly instructions: [Interlock mode](#interlock-mode-slot-togethe
 
 ![Unfolding: reconstructed from the sheets](docs/images/how-unfolding-after.png)
 
-Source: `tests/t-rex-blocky/t-rex-blocky.stl` - produced with `--unfold`
-and rebuilt with `--reconstruct`.
+Source: `tests/t-rex/t-rex.stl` (a 50 000-triangle scan) - produced with
+`--unfold` (110 automatic overlap cuts keep the 111 nets below the
+1.0 % self-overlap budget) and rebuilt with `--reconstruct`.
 
 A low-poly mesh is cut open and unfolded into flat nets with
 mountain/valley fold lines, glue tabs and numbered edges - papercraft
