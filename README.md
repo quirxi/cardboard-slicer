@@ -14,6 +14,27 @@ core structure (see [Interlock mode](#interlock-mode-slot-together-plates)).
 
 A German version of this document is available in [README-de.md](README-de.md).
 
+## Contents
+
+- [How it works](#how-it-works)
+  - [Layering mode (`--layer`)](#layering-mode---layer)
+  - [Interlocking mode (`--interlock`)](#interlocking-mode---interlock)
+  - [Unfolding mode (`--unfold`)](#unfolding-mode---unfold)
+- [Installation](#installation)
+- [Usage](#usage)
+  - [Important parameters](#important-parameters)
+  - [Examples](#examples)
+- [Interlock mode (slot-together plates)](#interlock-mode-slot-together-plates)
+  - [Reconstructing interlock sheets](#reconstructing-interlock-sheets)
+  - [Verify by reconstructing](#verify-by-reconstructing)
+  - [Verify the reconstruction automatically](#verify-the-reconstruction-automatically)
+  - [Color convention for laser software](#color-convention-for-laser-software)
+- [Unfold mode (papercraft nets)](#unfold-mode-papercraft-nets)
+  - [Verify by folding back](#verify-by-folding-back)
+- [Cutting notes](#cutting-notes)
+- [Translations (i18n)](#translations-i18n)
+- [Tests](#tests)
+
 ## How it works
 
 Cardboard Slicer has three modes, selected with one flag each:

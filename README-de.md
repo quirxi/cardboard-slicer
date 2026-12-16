@@ -14,6 +14,27 @@ Grundstruktur (siehe [Interlock-Modus](#interlock-modus-steckplatten)).
 
 Die englische Original-Dokumentation findest du in [README.md](README.md).
 
+## Inhalt
+
+- [Funktionsweise](#funktionsweise)
+  - [Layering-Modus (`--layer`)](#layering-modus---layer)
+  - [Interlocking-Modus (`--interlock`)](#interlocking-modus---interlock)
+  - [Unfolding-Modus (`--unfold`)](#unfolding-modus---unfold)
+- [Installation](#installation)
+- [Nutzung](#nutzung)
+  - [Wichtige Parameter](#wichtige-parameter)
+  - [Beispiele](#beispiele)
+- [Interlock-Modus (Steckplatten)](#interlock-modus-steckplatten)
+  - [Interlock-Bögen rekonstruieren](#interlock-bögen-rekonstruieren)
+  - [Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)
+  - [Die Rekonstruktion automatisch überprüfen](#die-rekonstruktion-automatisch-überprüfen)
+  - [Farbkonvention für Lasersoftware](#farbkonvention-für-lasersoftware)
+- [Unfold-Modus (Papercraft-Netze)](#unfold-modus-papercraft-netze)
+  - [Rückfalten als Prüfung](#rückfalten-als-prüfung)
+- [Hinweise für den Zusammenschnitt](#hinweise-für-den-zusammenschnitt)
+- [Übersetzungen (i18n)](#übersetzungen-i18n)
+- [Tests](#tests)
+
 ## Funktionsweise
 
 Cardboard Slicer hat drei Modi, jeweils mit einem Flag gewählt:
