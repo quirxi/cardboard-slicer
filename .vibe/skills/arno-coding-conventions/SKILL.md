@@ -1,0 +1,58 @@
+---
+name: arno-coding-conventions
+description: Arnos Coding-Konventionen - Umgebung (EndeavourOS, Ryzen 7 7840HS), LLVM-Style mit Allman-Klammern, Javadoc/Doxygen, gettext-i18n, Unit-Tests, Parallelisierung.
+user-invocable: false
+---
+# Codierungskonventionen für Arno
+
+## Umgebung
+
+- Betriebssystem: Linux, Distribution EndeavourOS (Arch-basiert, pacman/AUR; Paketnamen entsprechend wählen).
+- CPU: AMD Ryzen 7 7840HS (8 Kerne / 16 Threads, x86_64, AVX-512, bis 5,1 GHz). Für Builds und Parallelisierung nutzen; keine AVX-512-Annahmen ohne Fallback, wenn Portabilität verlangt wird.
+- Zielplattformen: primär Linux; wo immer möglich auch Windows, macOS und BSD kompilierbar/ausführbar. Für geeignete Projekte WebAssembly als zusätzliches Ziel (Desktop + Web).
+- Bevorzugt: LLVM Compiler-Suite (Clang/LLVM statt GCC, wenn sinnvoll), Open-Source-Lösungen.
+
+## Sprache
+
+- Kommunikation mit mir: Deutsch, bevorzugt österreichische Begriffe statt deutsch-deutscher Vokabeln.
+- Code-Bezeichner: Englisch (internationale Konvention).
+- Kommentare, Dokumentation und Programmausgaben: **Englisch**.
+- Alle Texte/Strings im Programm: mit gettext auf i18n vorbereiten und die deutsche Übersetzung gleich mittesten (de-DE-Strings mitliefern).
+
+## Code-Style
+
+- Basis: LLVM Coding Standard (https://llvm.org/docs/CodingStandards.html), **außer** bei der Klammerung.
+- Ausnahme Klammerung: öffnende und schließende Klammern stehen **untereinander** (eigene Zeile), nicht hintereinander (keine "K&R"-Stellung, sondern Allman-Stil).
+- Python: PEP 8, Type Hints für alle öffentlichen Funktionen, Docstrings.
+- Java/Kotlin/Android: offizielle Java-/Kotlin-Konventionen.
+- Verständlichkeit: Klassen- und Methodennamen drücken aus, was sie tun, ohne zu lange zu werden. Code gut kapseln, effizient und schlank, kein aufgeblähter Over-Engineering-Code.
+
+## Inline-Dokumentation
+
+- Stil: **Javadoc**.
+- Muss mit **Doxygen** generierbar sein (Javadoc-kompatible Doxygen-Tags verwenden, z. B. `@param`, `@return`, `@brief` wo nötig).
+- Jedes Projekt: README.md (Englisch) mit Ziel, Setup, Build, Nutzung; öffentliche APIs dokumentieren.
+
+## Bibliotheken und Abhängigkeiten
+
+- Möglichst **wenige Abhängigkeiten**; keine kommerziellen, nicht-standardisierten Bibliotheken oder Anbieter (im Zweifelsfall pro Projekt neu entscheiden).
+- C++: Boost Library gerne verwenden.
+- Multiplattform von Anfang an mitdenken (Pfade, Zeilenenden, Compiler-Flags; CMake mit Platform-Checks).
+
+## Tests
+
+- Während der Entwicklung **immer gleichzeitig Unit-Tests** schreiben, die die einzelnen Programmteile automatisch testen.
+- Framework je Sprache: JUnit (Java), Boost.Test oder CppUnit (C++), pytest bzw. unittest (Python) etc.
+- Neue Features ohne mindestens einen Testfall nicht als fertig betrachten.
+
+## Performance
+
+- Code effizient und schnell, möglichst optimiert, ohne Ballast.
+- Bei rechenintensiven Aufgaben immer prüfen, ob Parallelisierung (Threads) die Laufzeit verbessert (z. B. CPU mit 16 Threads ausnutzen).
+
+## Arbeitsweise
+
+- Ich reviewe und teste selbst; du übernimmst Recherchier- und Boilerplate-Aufwand.
+- Vor größeren Refactorings: kurzen Plan zeigen und warten.
+- Keine Dateien oder Verzeichnisse löschen, ohne vorher zu fragen.
+- Immer "kleine Happen" ins Repository einchecken (nicht zu viele Änderungen unter einmal), damit der Verlauf besser nachvollzogen werden kann und bei Problemen mit der Sandbox nicht zu viele 'uncommittete' Änderungen verloren gehen.
