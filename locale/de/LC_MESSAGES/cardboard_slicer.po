@@ -782,3 +782,30 @@ msgstr "--layer kann nicht mit --interlock oder --unfold kombiniert werden."
 
 msgid "Run in layering mode explicitly (stacked horizontal layers). This is the default when neither --interlock nor --unfold is given"
 msgstr "Layering-Modus explizit ausführen (gestapelte horizontale Schichten). Das ist der Default, wenn weder --interlock noch --unfold angegeben ist"
+
+msgid "--reduce-faces PCT must be greater than 0 and at most 100."
+msgstr "--reduce-faces PCT muss größer als 0 und höchstens 100 sein."
+
+msgid "--reduce-faces cannot be combined with --interlock or --unfold."
+msgstr "--reduce-faces kann nicht mit --interlock oder --unfold kombiniert werden."
+
+msgid "--reduce-faces cannot be combined with --reconstruct."
+msgstr "--reduce-faces kann nicht mit --reconstruct kombiniert werden."
+
+msgid "--reduce-faces needs an input mesh."
+msgstr "--reduce-faces benötigt ein Eingabe-Mesh."
+
+msgid "Reduced {name}: {a} -> {b} faces ({pct:g} % target, {actual:.1f} % of the original)."
+msgstr "Reduziert {name}: {a} -> {b} Dreiecke ({pct:g} % Ziel, {actual:.1f} % des Originals)."
+
+msgid "WARNING: the original mesh was watertight, the reduced mesh is not - aggressive reductions can open the surface."
+msgstr "WARNUNG: Das ursprüngliche Mesh war wasserdicht, das reduzierte ist es nicht – aggressive Reduktionen können die Oberfläche öffnen."
+
+msgid "WARNING: the reduced mesh is not watertight."
+msgstr "WARNUNG: Das reduzierte Mesh ist nicht wasserdicht."
+
+msgid "Written: {path}"
+msgstr "Geschrieben: {path}"
+
+msgid "Reduce the mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles) and write INPUT-<pct>pct.stl; cannot be combined with --interlock, --unfold or --reconstruct"
+msgstr "Reduziert das Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck) und schreibt INPUT-<pct>pct.stl; nicht kombinierbar mit --interlock, --unfold oder --reconstruct"

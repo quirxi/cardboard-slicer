@@ -2313,6 +2313,16 @@ def build_parser() -> argparse.ArgumentParser:
                                "converted to extra cuts until the nets "
                                "stay below it (default: 1.0; 0 disables "
                                "the extra cuts)"))
+    parser.add_argument("--reduce-faces", type=float, default=None,
+                        metavar=_("PCT"),
+                        # no literal % here: argparse %-formats help
+                        # strings, a bare percent would crash --help
+                        help=_("Reduce the mesh to PCT percent of its "
+                               "faces (low-poly conversion, e.g. 10 keeps "
+                               "one tenth of the triangles) and write "
+                               "INPUT-<pct>pct.stl; cannot be combined "
+                               "with --interlock, --unfold or "
+                               "--reconstruct"))
     parser.add_argument("--interlock-angle", type=float, default=90.0,
                         metavar=_("DEG"),
                         help=_("Azimuth angle between the two plate families "
@@ -2387,6 +2397,28 @@ def main(argv=None):
     if args.layer and (args.interlock or args.unfold):
         raise SystemExit(
             _("--layer cannot be combined with --interlock or --unfold."))
+    if args.reduce_faces is not None:
+        if args.interlock or args.unfold:
+            raise SystemExit(
+                _("--reduce-faces cannot be combined with --interlock "
+                  "or --unfold."))
+        if args.reconstruct:
+            raise SystemExit(
+                _("--reduce-faces cannot be combined with "
+                  "--reconstruct."))
+        if not args.input:
+            raise SystemExit(_("--reduce-faces needs an input mesh."))
+        if not 0 < args.reduce_faces <= 100:
+            raise SystemExit(
+                _("--reduce-faces PCT must be greater than 0 and at most "
+                  "100."))
+        # Imported lazily like the other mode modules; the reduced mesh
+        # is written next to the input unless --model/--output-dir say
+        # otherwise (slicer records that below for reduce.output_path).
+        args._explicit_outdir = "--output-dir" in argv
+        import reduce as reduce_module
+        reduce_module.run(args)
+        return
     if args.reconstruct:
         if args.interlock:
             raise SystemExit(
