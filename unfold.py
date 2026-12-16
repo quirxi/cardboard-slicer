@@ -295,8 +295,9 @@ class Net:
     overlap: float = 0.0        # self-overlap area accumulated while placing
     # glue tabs: (fid, tab polygon, attachment segment, edge number)
     tabs: list = field(default_factory=list)
-    # numbered glue edges: (fid, segment, number, text position) - the
-    # same number marks both sides of every cut edge (Pepakura style)
+    # numbered glue edges: (fid, segment, number, text position, text
+    # angle in degrees) - the same number marks both sides of every cut
+    # edge (Pepakura style); the label is rotated parallel to its edge
     edge_numbers: list = field(default_factory=list)
 
     def transform(self, fid: int, pts) -> np.ndarray:
@@ -502,14 +503,99 @@ def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
     return tab
 
 
-def _text_position(poly: Polygon, seg: tuple, offset: float) -> tuple:
-    """Place an edge number slightly outside the polygon next to the
-    segment's midpoint."""
+# outward offsets tried in order when placing an edge number: the
+# midpoint position first, then further out if a neighbour label is in
+# the way (see _place_label)
+_LABEL_OFFSETS = (2.5, 3.5, 5.0)
+
+
+def _label_angle(seg: tuple) -> float:
+    """Rotation for an edge number: parallel to the edge, normalized to
+    [-90, 90) so the text never reads upside down."""
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
+    d = p2 - p1
+    length = float(np.linalg.norm(d))
+    if length < 1e-9:
+        return 0.0
+    angle = float(np.degrees(np.arctan2(d[1] / length, d[0] / length)))
+    if angle >= 90.0:
+        angle -= 180.0
+    elif angle < -90.0:
+        angle += 180.0
+    return angle
+
+
+def _label_box(pos: np.ndarray, angle: float, number: int,
+               size: float) -> np.ndarray:
+    """Corner points of a rotated number label (an oriented bounding
+    box): half length from a ~0.7*size digit width plus padding, half
+    height from the cap height."""
+    half_len = 0.35 * size * len(str(number)) + 0.5
+    half_w = 0.6 * size
+    a = np.radians(angle)
+    u = np.array([np.cos(a), np.sin(a)])
+    v = np.array([-u[1], u[0]])
+    return np.array([pos + s1 * half_len * u + s2 * half_w * v
+                     for s1 in (-1.0, 1.0) for s2 in (-1.0, 1.0)])
+
+
+def _boxes_overlap(a: np.ndarray, b: np.ndarray,
+                   margin: float = 0.2) -> bool:
+    """Exact overlap test for two convex rectangles (separating axis
+    theorem on both boxes' edge normals, with a small safety margin)."""
+    for corners in (a, b):
+        for i in range(len(corners)):
+            edge = corners[(i + 1) % len(corners)] - corners[i]
+            axis = np.array([-edge[1], edge[0]])
+            norm = float(np.linalg.norm(axis))
+            if norm < 1e-12:
+                continue
+            axis /= norm
+            pa = a @ axis
+            pb = b @ axis
+            if pa.max() + margin < pb.min() or pb.max() + margin < pa.min():
+                return False
+    return True
+
+
+def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
+                placed: list) -> bool:
+    box = _label_box(pos, angle, number, size)
+    return not any(_boxes_overlap(box, other) for other in placed)
+
+
+def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
+                 placed: list) -> tuple:
+    """Greedy label placement for one edge number.
+
+    Long edges are placed first (caller sorts); a label keeps its
+    midpoint position while it is free, otherwise it first moves
+    further out from the edge, then slides along the edge in fixed
+    steps. When every candidate still collides the plain midpoint
+    position wins - a rare visual overlap is better than a lost
+    number."""
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
+    d = (p2 - p1) / length
     out = _outward_dir(poly, p1, p2)
     mid = (p1 + p2) / 2.0
-    return tuple(mid + out * offset)
+    angle = _label_angle(seg)
+    fallback = tuple(mid + out * _LABEL_OFFSETS[0])
+    slide = 0.8 * size
+    n_steps = int(length / (2.0 * slide))
+    for offset in _LABEL_OFFSETS:
+        base = mid + out * offset
+        if _label_free(base, angle, number, size, placed):
+            return tuple(base), angle
+        # slide along the edge (clamped to the edge extent) and retry
+        for k in range(1, n_steps + 1):
+            for shift in (k * slide, -k * slide):
+                pos = base + d * shift
+                if _label_free(pos, angle, number, size, placed):
+                    return tuple(pos), angle
+    return fallback, angle
 
 
 def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
@@ -519,11 +605,19 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     Every cut edge connects two facet sides; both sides get the same
     number printed next to the edge (same number = glue together). The
     trapezoid tab is attached to exactly ONE of the two sides (the one
-    with the lower facet id - deterministic; a placement that avoids
-    tab collisions is a later step). Short edges get numbers but no
-    tab (nothing to glue on).
+    with the lower facet id - deterministic). Short edges get numbers
+    but no tab (nothing to glue on).
+
+    The numbers are placed in a SECOND pass: all label candidates of a
+    net are collected first, then placed greedily from the longest to
+    the shortest edge with an overlap check, so numbers stay legible
+    even on nets with many short edges (they are rotated parallel to
+    their edge and pushed outward/slid along it when they collide).
     """
     net_of = {fid: net for net in nets for fid in net.facets}
+    size = _STYLES["number"]["size"]
+    # Net is a mutable dataclass (unhashable), so key candidates by id
+    candidates: dict[int, list] = {}
     for number, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         edge_pts = vertices[[vi, vj]]
         segs = {}
@@ -536,18 +630,28 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             seg = net.transform(fid, loc)
             seg_t = (tuple(seg[0]), tuple(seg[1]))
             segs[fid] = seg_t
-            # 2.5 mm from the edge: the 3 mm number is drawn centred on
-            # its position, so its inner edge stays ~1 mm clear of the
-            # cut line (1.5 mm put half of the digits ON the line)
-            text_pos = _text_position(net.polys[fid], seg_t,
-                                      offset=2.5)
-            net.edge_numbers.append((fid, seg_t, number, text_pos))
+            candidates.setdefault(id(net), []).append(
+                (fid, seg_t, number))
         # the tab goes on one deterministic side (lower facet id)
         fid = min(ida, idb)
         net = net_of[fid]
         tab = _tab_polygon(net.polys[fid], segs[fid])
         if tab is not None:
             net.tabs.append((fid, tab, segs[fid], number))
+    # second pass: greedy placement per net, longest edges first
+    for net_id, cands in candidates.items():
+        net = next(n for n in nets if id(n) == net_id)
+        cands.sort(
+            key=lambda c: -float(np.linalg.norm(
+                np.asarray(c[1][1]) - np.asarray(c[1][0]))))
+        placed: list = []
+        for fid, seg_t, number in cands:
+            text_pos, angle = _place_label(net.polys[fid], seg_t,
+                                           number, size, placed)
+            placed.append(_label_box(np.asarray(text_pos), angle,
+                                     number, size))
+            net.edge_numbers.append(
+                (fid, seg_t, number, text_pos, angle))
 
 
 # ---------------------------------------------------------------------------
@@ -597,7 +701,7 @@ _STYLES = {
     "tab":     dict(stroke="#888888", width=0.1, dash=None),
     "mountain": dict(stroke="#cc0000", width=0.1, dash="6,1.2,1,1.2"),
     "valley":  dict(stroke="#0066cc", width=0.1, dash="2,1.2"),
-    "number":  dict(fill="#555555", size=3.0),
+    "number":  dict(fill="#555555", size=2.5),
 }
 
 
@@ -627,9 +731,16 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                 f'<line x1="{x1:.3f}" y1="{y1:.3f}" x2="{x2:.3f}" '
                 f'y2="{y2:.3f}" stroke="{st["stroke"]}" '
                 f'stroke-width="{st["width"]}"{dash}/>')
-        for _fid, _seg, number, (tx, ty) in net.edge_numbers:
+        for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
+            # the number sits parallel to its edge; SVG's y axis points
+            # down (the frame is mirrored), so the rotation is negated
+            x = tx + dx
+            y = sheet_h - (ty + dy)
+            # avoid a cosmetically odd "-0.0" for unrotated labels
+            rot = -angle if angle else 0.0
             nums.append(
-                f'<text x="{tx + dx:.3f}" y="{sheet_h - (ty + dy):.3f}" '
+                f'<text x="{x:.3f}" y="{y:.3f}" '
+                f'transform="rotate({rot:.1f} {x:.3f} {y:.3f})" '
                 f'font-size="{_STYLES["number"]["size"]}" '
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
@@ -691,10 +802,13 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
             msp.add_line((round(p1[0] + dx, 3), round(p1[1] + dy, 3)),
                          (round(p2[0] + dx, 3), round(p2[1] + dy, 3)),
                          dxfattribs={"layer": layer})
-        for _fid, _seg, number, (tx, ty) in net.edge_numbers:
+        for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
+            # DXF is y-up: the edge-parallel rotation goes in directly
             msp.add_text(
                 str(number),
-                dxfattribs={"layer": "UNFOLD_TEXT", "height": 3.0},
+                dxfattribs={"layer": "UNFOLD_TEXT",
+                            "height": _STYLES["number"]["size"],
+                            "rotation": round(angle, 1)},
             ).set_placement((round(tx + dx, 3), round(ty + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     doc.saveas(path)

@@ -350,7 +350,7 @@ def verify(mesh, args) -> float:
             if tab.intersection(net.polys[fid]).area > 1e-6:
                 fail(f"net tab for edge {number} overlaps its own facet")
             tab_per_cut[number] += 1
-        for _fid, _seg, number, _pos in net.edge_numbers:
+        for _fid, _seg, number, _pos, _angle in net.edge_numbers:
             numbers_per_cut.setdefault(number, []).append(net)
     no_tab = 0
     for k, (ida, idb, vi, vj) in enumerate(cuts, start=1):
@@ -372,6 +372,28 @@ def verify(mesh, args) -> float:
     print(f"Tabs: {n_tabs} tab(s) on {len(cuts)} cut edge(s) "
           f"({no_tab} without - short or no room), every cut edge "
           f"numbered on both sides")
+
+    # --- 5c. label legibility (report-only): the greedy placement
+    # avoids number-on-number overlaps, but on very dense nets the
+    # fallback may still overlap - that must not fail the audit, it
+    # only means the net could use more cuts or a bigger sheet.
+    label_overlaps = 0
+    for net in nets:
+        boxes = []
+        for _fid, _seg, number, pos, angle in net.edge_numbers:
+            boxes.append(unfold._label_box(np.asarray(pos, dtype=float),
+                                           angle, number,
+                                           unfold._STYLES["number"]["size"]))
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                if unfold._boxes_overlap(boxes[i], boxes[j]):
+                    label_overlaps += 1
+    n_labels = sum(len(net.edge_numbers) for net in nets)
+    if label_overlaps:
+        print(f"NOTE: {label_overlaps} overlapping number label pair(s) "
+              f"of {n_labels} (dense net - placement fell back)")
+    else:
+        print(f"Labels: {n_labels} number label(s), no overlaps")
 
     # --- 6. self-overlap (warning only; closed curved surfaces cannot
     # flatten without overlap until extra cuts exist)
