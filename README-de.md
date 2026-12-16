@@ -14,6 +14,7 @@ Grundstruktur (siehe [Interlock-Modus](#interlock-modus-steckplatten)).
 
 Die englische Original-Dokumentation findest du in [README.md](README.md).
 
+<a id="inhalt"></a>
 ## Inhalt
 
 - [Funktionsweise](#funktionsweise)
@@ -35,6 +36,7 @@ Die englische Original-Dokumentation findest du in [README.md](README.md).
 - [Übersetzungen (i18n)](#übersetzungen-i18n)
 - [Tests](#tests)
 
+<a id="funktionsweise"></a>
 ## Funktionsweise
 
 Cardboard Slicer hat drei Modi, jeweils mit einem Flag gewählt:
@@ -51,6 +53,7 @@ man das Ergebnis am Bildschirm prüfen, bevor Karton verbraucht wird. Jede
 Untersektion unten zeigt zuerst das Ausgangsmodell und dann, was der Modus
 + `--reconstruct` daraus machen.
 
+<a id="layering-modus---layer"></a>
 ### Layering-Modus (`--layer`)
 
 ![Layering: Ausgangsmodell](docs/images/how-layering-before.png)
@@ -115,6 +118,7 @@ verschwinden nach dem Zusammenbau. Die Pipeline im Detail:
    eigene nummerierte Datei ohne Bogen geschrieben – fertig für skriptgesteuerte
    Laser-Workflows.
 
+<a id="interlocking-modus---interlock"></a>
 ### Interlocking-Modus (`--interlock`)
 
 ![Interlocking: Ausgangsmodell](docs/images/how-interlocking-before.png)
@@ -130,6 +134,7 @@ Rekonstruktion oben zeigt das Nutengitter, in das das Modell geschnitten
 wird. Der Zusammenbau braucht keinen Kleber; Details und
 Montageanleitung: [Interlock-Modus](#interlock-modus-steckplatten).
 
+<a id="unfolding-modus---unfold"></a>
 ### Unfolding-Modus (`--unfold`)
 
 ![Unfolding: Ausgangsmodell](docs/images/how-unfolding-before.png)
@@ -145,6 +150,7 @@ Papercraft. Falzlinien ritzen, Netze ausschneiden, falten und kleben:
 heraus kommt eine hohle Schale der Originalform. Details:
 [Unfold-Modus](#unfold-modus-papercraft-netze).
 
+<a id="installation"></a>
 ## Installation
 
 
@@ -170,6 +176,7 @@ SVG-Bögen erzeugt (oder aus SVG-Dateien rekonstruiert), kommt auch ohne sie
 aus; bei Nutzung einer DXF-Funktion meldet das Programm, wie sie zu
 installieren ist.
 
+<a id="nutzung"></a>
 ## Nutzung
 
 ```bash
@@ -195,6 +202,7 @@ Mit `--reconstruct` wird kein Eingabe-Mesh benötigt – das Werkzeug baut aus
 einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 (siehe [Rekonstruktion als Prüfung](#rekonstruktion-als-prüfung)).
 
+<a id="wichtige-parameter"></a>
 ### Wichtige Parameter
 
 | Parameter | Bedeutung | Standard |
@@ -231,6 +239,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--lang` | Sprache der Ausgaben: `auto`, `en`, `de` | `auto` |
 | `--version` | Version und exakten Codezustand (Git-Commit) anzeigen und beenden | – |
 
+<a id="beispiele"></a>
 ### Beispiele
 
 Kegel aus 2-mm-Karton, Höhe auf 150 mm skalieren, mit Passlöchern:
@@ -284,6 +293,7 @@ Low-Poly-Hase als Papercraft-Netz, beide Formate:
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
+<a id="interlock-modus-steckplatten"></a>
 ## Interlock-Modus (Steckplatten)
 
 ![Interlock](docs/images/interlock.png)
@@ -360,6 +370,7 @@ Blick entlang der A-Ebenen:           Blick entlang der B-Ebenen:
   werden automatisch mit Konsolen-Hinweis verworfen; jede Kreuzung ist
   garantiert in beiden Platten genutet.
 
+<a id="interlock-bögen-rekonstruieren"></a>
 ### Interlock-Bögen rekonstruieren
 
 `--reconstruct DIR` funktioniert auch mit Interlock-Exporten – das Werkzeug
@@ -394,6 +405,7 @@ Volumen entspricht und im Original-Bounds bleibt. Der GitHub-Actions-Workflow
 `.github/workflows/interlock-reconstruct.yml` führt das für alle `tests/`-
 Modelle, schräge Winkel, kerf, DXF und Einzelteile aus.
 
+<a id="rekonstruktion-als-prüfung"></a>
 ### Rekonstruktion als Prüfung
 
 Die geschnittenen Bögen enthalten jede Schichtkontur samt Beschriftung – genug
@@ -435,6 +447,7 @@ python3 slicer.py --reconstruct out --model check.stl
 Die Konsole gibt die Anzahl rekonstruierter Schichten, fehlende Schichten und
 die Bounding-Box des Ergebnisses aus.
 
+<a id="die-rekonstruktion-automatisch-überprüfen"></a>
 ### Die Rekonstruktion automatisch überprüfen
 
 `tests/check_reconstruction.py ORIGINAL RECONSTRUIERT --thickness T` richtet
@@ -447,6 +460,7 @@ GitHub-Actions-Workflow `.github/workflows/reconstruct.yml` führt genau das bei
 ejedem Push und Pull Request für die Modelle in `tests/` aus: Slicen
 (`--kerf 0 --holes`) → `--reconstruct` → Check.
 
+<a id="farbkonvention-für-lasersoftware"></a>
 ### Farbkonvention für Lasersoftware
 
 Die Zuordnung erfolgt über Farben und funktioniert damit programmunabhängig:
@@ -499,6 +513,7 @@ legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT (cut)“ und
 „LABEL (engrave)“; Software ohne Ebenen-Unterstützung liest nur die Farben. Für
 Textgravur in der Lasersoftware ggf. *Objekt in Pfad* wandeln.
 
+<a id="unfold-modus-papercraft-netze"></a>
 ## Unfold-Modus (Papercraft-Netze)
 
 Mit `--unfold` wird ein Low-Poly-Mesh in ein faltbares 2D-Netz verwandelt
@@ -527,6 +542,7 @@ lassen sich nicht ohne Selbstüberschneidung des Netzes flach legen –
 zusätzliche Schnitte lösen das (geplant: `--unfold-cuts FILE` für das
 manuelle Übersteuern der automatischen Schnittausswahl).
 
+<a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
 
 Wie die anderen beiden Modi schreibt der Unfold-Modus
@@ -546,6 +562,7 @@ Bow (rund 1,5 mm Drift bei `tests/teardrop-hollow`). `--unfold-no-merge`
 lässt jedes Dreieck als eigene Facette und rekonstruiert exakt – um den
 Preis deutlich mehr Falzlinien.
 
+<a id="hinweise-für-den-zusammenschnitt"></a>
 ## Hinweise für den Zusammenschnitt
 
 - **Beschriftung** mit gravieren/schwach schneiden (blaue Layer/Gruppe als eigene
@@ -559,6 +576,7 @@ Preis deutlich mehr Falzlinien.
 - Modelle sollten **wasserdicht** sein („Make Manifold“/„3D-Print-Toolbox“ in Blender
   oder `trimesh.repair`), sonst können Konturen fehlen.
 
+<a id="übersetzungen-i18n"></a>
 ## Übersetzungen (i18n)
 
 Die Ausgaben verwenden gettext. Quellsprache ist Englisch; der deutsche Katalog
@@ -571,6 +589,7 @@ Katalog neu übersetzen mit:
 msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardboard_slicer.po
 ```
 
+<a id="tests"></a>
 ## Tests
 
 ```bash
