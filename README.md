@@ -483,6 +483,7 @@ python3 slicer.py --reconstruct out --model check.stl  # rebuilds the model from
 python3 tests/check_readme_sync.py       # checks that README.md and README-de.md stay in sync
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # audits an interlock export against a recomputed plan
 python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # round trip: interlock export -> --reconstruct -> geometry check
+python3 tests/check_unfold.py tests/t-rex/t-rex.stl   # unfold audit + fold-back via --reconstruct
 ```
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
@@ -490,4 +491,6 @@ The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10
 `tests/teardrop/` (solid teardrop prototype) and `tests/teardrop-hollow/`
 (hollow droplet lying on its side) hold real-world stress-test models for
 packing quality, nesting speed and registration-hole placement; see the
-README in each directory.
+README in each directory. `tests/bunny-lowpoly/` is a real 402-face scan
+of a bunny for the unfold mode, and `python3 tests/make_test_models.py`
+also generates `tests/t-rex/`, a blocky 364-face T-Rex unfold target.

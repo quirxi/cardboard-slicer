@@ -502,6 +502,7 @@ python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # Round-Trip: Interlock-Export -> --reconstruct -> Geometrieprüfung
+python3 tests/check_unfold.py tests/t-rex/t-rex.stl   # Unfold-Audit + Rückfaltung via --reconstruct
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
@@ -509,4 +510,7 @@ Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=1
 `tests/teardrop/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
 (hohler, auf der Seite liegender Tropfen) enthalten Praxis-Stresstestmodelle für
 Packqualität, Nesting-Geschwindigkeit und Passloch-Platzierung; siehe README im
-jeweiligen Verzeichnis.
+jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan
+eines Hasen für den Unfold-Modus, und `python3 tests/make_test_models.py`
+generiert außerdem `tests/t-rex/`, ein kastigen 364-Faces-T-Rex als
+Unfold-Ziel.

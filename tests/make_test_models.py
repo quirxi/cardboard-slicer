@@ -58,6 +58,49 @@ def main() -> None:
     hourglass = trimesh.boolean.union([lower, upper], engine="manifold")
     export(hourglass, "hourglass")
 
+    # Low-poly T-Rex - blocky standing figure from rotated/tapered boxes:
+    # a papercraft-style unfold target with overhangs, thin parts (arms,
+    # jaw) and a long tapering tail. Stands on z=0 facing +x.
+    def box(size, xyz, rot=None):
+        b = trimesh.creation.box(bounds=[[0, 0, 0], size])
+        b.apply_translation([-size[0] / 2, -size[1] / 2, 0])
+        if rot is not None:
+            angle, axis, pivot = rot
+            m = trimesh.transformations.rotation_matrix(angle, axis)
+            if pivot is not None:
+                m[:3, 3] = pivot - (m[:3, :3] @ pivot)
+            b.apply_transform(m)
+        b.apply_translation(xyz)
+        return b
+
+    parts = [
+        # torso: hips lower and narrower than the chest
+        box([70, 38, 42], [0, 0, 55]),
+        box([45, 34, 30], [-20, 0, 42]),
+        box([40, 36, 46], [25, 0, 62]),
+        # neck and head with snout and lower jaw
+        box([18, 20, 22], [48, 0, 92], rot=(0.35, [0, 1, 0], [40, 0, 82])),
+        box([34, 22, 24], [66, 0, 104]),
+        box([30, 18, 12], [88, 0, 100]),
+        box([28, 14, 6], [86, 0, 90]),
+        # tail: three tapering segments, stepped down and back
+        box([45, 22, 26], [-55, 0, 48], rot=(-0.25, [0, 1, 0], [-30, 0, 55])),
+        box([45, 16, 18], [-92, 0, 34], rot=(-0.35, [0, 1, 0], [-70, 0, 40])),
+        box([45, 10, 11], [-128, 0, 18], rot=(-0.45, [0, 1, 0], [-105, 0, 24])),
+        # legs: thigh, shin, foot
+        box([26, 18, 34], [12, 16, 28]),
+        box([24, 14, 24], [18, 16, 12]),
+        box([34, 16, 8], [24, 16, 4]),
+        box([26, 18, 34], [12, -16, 28]),
+        box([24, 14, 24], [18, -16, 12]),
+        box([34, 16, 8], [24, -16, 4]),
+        # tiny arms
+        box([18, 8, 8], [40, 14, 70]),
+        box([18, 8, 8], [40, -14, 70]),
+    ]
+    trex = trimesh.boolean.union(parts, engine="manifold")
+    export(trex, "t-rex")
+
 
 if __name__ == "__main__":
     main()
