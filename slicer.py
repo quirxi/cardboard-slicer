@@ -2315,9 +2315,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "the extra cuts)"))
     parser.add_argument("--reduce-faces", type=float, default=None,
                         metavar=_("PCT"),
+                        # no literal % here: argparse %-formats help
+                        # strings, a bare percent would crash --help
                         help=_("Reduce the mesh to PCT percent of its "
                                "faces (low-poly conversion, e.g. 10 keeps "
-                               "10 % of the triangles) and write "
+                               "one tenth of the triangles) and write "
                                "INPUT-<pct>pct.stl; cannot be combined "
                                "with --interlock, --unfold or "
                                "--reconstruct"))
