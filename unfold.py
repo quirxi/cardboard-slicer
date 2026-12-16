@@ -1073,6 +1073,16 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
                 "a": int(ida), "b": int(idb),
                 "a_edge": [[float(x), float(y)] for x, y in ea],
                 "b_edge": [[float(x), float(y)] for x, y in eb],
+                # meta v3: the TRUE shared 3D edge (in vi, vj order - the
+                # same order as a_edge/b_edge). Anchoring each child at
+                # its true edge keeps the fold-back free of accumulated
+                # drift: anchoring at the parent's mapped edge instead
+                # compounds the facets' bow deviation along the tree
+                # path (mm-scale on strongly bowed models, and the drift
+                # field depends on the tree shape - extra overlap cuts
+                # re-root the sub nets and changed it).
+                "edge3d": [[float(c) for c in mesh.vertices[v]]
+                           for v in (vi, vj)],
             })
         nets_json.append({
             "root": int(net.facets[0]),
@@ -1085,7 +1095,7 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
             "facets": facets_json,
             "folds": folds_json,
         })
-    meta = {"mode": "unfold", "version": 2, "nets": nets_json}
+    meta = {"mode": "unfold", "version": 3, "nets": nets_json}
     path.write_text(json.dumps(meta), encoding="utf-8")
 
 
@@ -1138,6 +1148,54 @@ def _child_frame(parent_frame: tuple, parent_edge, child_edge,
             abs(float(np.dot(u, u) - 1.0)) > 1e-9:
         raise SystemExit(
             _("reconstruct: child frame is not orthonormal"))
+    return origin, u, v
+
+
+def _anchored_child_frame(child_edge, edge3d: np.ndarray,
+                          child_normal: np.ndarray) -> tuple:
+    """Pose a facet exactly on its fitted plane at its TRUE 3D edge.
+
+    Unlike _child_frame (which anchors the child at the parent's
+    mapped edge and thereby compounds bow drift along the fold path),
+    this anchors the child directly at the true shared edge stored in
+    meta v3: the pose is path independent, so cutting extra fold edges
+    (overlap resolution) cannot change the reconstruction.
+
+    The true edge does not lie exactly in the child's fitted plane
+    (merged facets bow off it), so the frame maps the child's local
+    edge onto the edge's projection onto that plane; the residual
+    off-plane component stays local to the facet and never grows.
+    """
+    c = np.asarray(child_edge, dtype=float)
+    e3 = np.asarray(edge3d, dtype=float)
+    n = np.asarray(child_normal, dtype=float)
+    n = n / float(np.linalg.norm(n))
+    d3 = e3[1] - e3[0]
+    w = d3 - n * float(d3 @ n)          # edge projected into the plane
+    length2 = float(w @ w)
+    if length2 < 1e-18:
+        raise SystemExit(_("reconstruct: degenerate fold edge"))
+    d_local = c[1] - c[0]
+    # the local edge length matches the in-plane edge length; compare
+    # against the projection (the true edge carries the facet's bow)
+    if abs(float(np.linalg.norm(d_local)) - np.sqrt(length2)) \
+            > 1e-4 * max(1.0, np.sqrt(length2)):
+        raise SystemExit(
+            _("reconstruct: fold edge length differs between the sides"))
+    what = w / np.sqrt(length2)
+    # solve a*u + b*(n x u) = w_hat for the local edge direction
+    # (a, b) = d_local / |d_local|: u = a*w_hat - b*(n x w_hat)
+    a = float(d_local[0])
+    b = float(d_local[1])
+    llen = float(a * a + b * b)
+    u = (a * what - b * np.cross(n, what)) / llen
+    u = u - n * float(u @ n)
+    norm_u = float(np.linalg.norm(u))
+    if norm_u < 1e-12:
+        raise SystemExit(_("reconstruct: child frame is degenerate"))
+    u = u / norm_u
+    v = np.cross(n, u)
+    origin = e3[0] - (c[0, 0] * u + c[0, 1] * v)
     return origin, u, v
 
 
@@ -1245,10 +1303,18 @@ def reconstruct_run(args, model_out, meta_path) -> None:
             else:
                 parent, child = b, a
                 p_edge, c_edge = fold["b_edge"], fold["a_edge"]
-            c_normal = next(f["normal"] for f in net["facets"]
-                            if f["fid"] == child)
-            frames[child] = _child_frame(frames[parent], p_edge, c_edge,
-                                         np.array(c_normal))
+            c_normal = np.array(next(f["normal"] for f in net["facets"]
+                                     if f["fid"] == child))
+            if "edge3d" in fold:
+                # meta v3: anchor the child at its TRUE shared 3D edge
+                # instead of the parent's mapped edge - bow deviations
+                # then stay local to each facet instead of compounding
+                # along the fold path (path-independent poses)
+                frames[child] = _anchored_child_frame(
+                    c_edge, np.asarray(fold["edge3d"]), c_normal)
+            else:
+                frames[child] = _child_frame(frames[parent], p_edge,
+                                             c_edge, c_normal)
         for facet in net["facets"]:
             frame = frames[facet["fid"]]
             ids = facet.get("tris_idx")
