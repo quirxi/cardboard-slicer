@@ -1061,7 +1061,8 @@ def run(args) -> None:
     if args.top_label != "underside":
         raise SystemExit(
             _("--top-label cannot be combined with --interlock."))
-    t = args.thickness
+    # same default as the stacked mode (documented: 2 mm)
+    t = 2.0 if args.thickness is None else args.thickness
     if t <= 0:
         raise SystemExit(_("--thickness must be greater than 0."))
 
