@@ -152,6 +152,13 @@ Papercraft. Falzlinien ritzen, Netze ausschneiden, falten und kleben:
 heraus kommt eine hohle Schale der Originalform. Details:
 [Unfold-Modus](#unfold-modus-papercraft-netze).
 
+Hochauflösende Scans lassen sich zuerst mit `--unfold --reduce-faces PCT`
+vereinfachen: Das Mesh wird auf PCT Prozent seiner Dreiecke reduziert und
+die Bögen werden aus dem Low-Poly-Modell geschnitten (das reduzierte Mesh
+liegt neben den Bögen). Der 50.000-Dreiecke-T-Rex oben braucht für ein
+faltbares Papercraft-Modell etwa 5.000 Dreiecke:
+`--unfold --reduce-faces 10`.
+
 <a id="installation"></a>
 ## Installation
 
@@ -231,7 +238,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--unfold` | Unfold-Modus: faltet ein Low-Poly-Mesh in ein Papercraft-Netz mit Berg-/Tal-Falzlinien, Klebetabs und Kantennummern statt es in Schichten zu schneiden (siehe [Unfold-Modus](#unfold-modus-papercraft-netze)); nicht kombinierbar mit `--interlock` | aus |
 | `--unfold-no-merge` | `--unfold`: jedes Dreieck bleibt eine eigene Facette statt koplanarer Nachbarn zu größeren Teilen zu verschmelzen (exakte Rekonstruktion, viele mehr Falzlinien) | aus |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
-| `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); nicht kombinierbar mit `--interlock`, `--unfold` oder `--reconstruct` | – |
+| `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
