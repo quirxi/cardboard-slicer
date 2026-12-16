@@ -42,6 +42,18 @@ from shapely.ops import unary_union
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
 
+# gettext placeholder, replaced by _setup_lang() at entry points (same
+# pattern as interlock.py - see the comment there for the __main__
+# dual-import rationale)
+_ = str
+
+
+def _setup_lang(lang: str | None) -> None:
+    """Install the translator into slicer AND this module (same catalog)."""
+    slicer.setup_i18n(lang)
+    global _
+    _ = slicer._
+
 
 # ---------------------------------------------------------------------------
 # facet construction
@@ -786,22 +798,34 @@ def _child_frame(parent_frame: tuple, parent_edge, child_edge,
     w = e[1] - e[0]
     length2 = float(w @ w)
     if length2 < 1e-18:
-        raise SystemExit("reconstruct: degenerate fold edge")
+        raise SystemExit(_("reconstruct: degenerate fold edge"))
     c = np.asarray(child_edge, dtype=float)
     a = float(c[1, 0] - c[0, 0])
     b = float(c[1, 1] - c[0, 1])
     if abs(np.sqrt(a * a + b * b) - np.sqrt(length2)) \
             > 1e-6 * max(1.0, np.sqrt(length2)):
         raise SystemExit(
-            "reconstruct: fold edge length differs between the sides")
+            _("reconstruct: fold edge length differs between the sides"))
     n = np.asarray(child_normal, dtype=float)
     u = (a * w - b * np.cross(n, w)) / length2
+    # merged facets can bow slightly off their fitted plane, so the
+    # stored normal is not exactly perpendicular to every edge of the
+    # facet (bow ~1e-3 mm) and the solved u picks up a tiny error.
+    # Gram-Schmidt against n and renormalize: the induced distortion
+    # stays orders of magnitude below the export rounding, while the
+    # frame is exactly orthonormal again.
+    u = u - n * float(u @ n)
+    norm_u = float(np.linalg.norm(u))
+    if norm_u < 1e-12:
+        raise SystemExit(_("reconstruct: child frame is degenerate"))
+    u = u / norm_u
     v = np.cross(n, u)
     origin = e[0] - (c[0, 0] * u + c[0, 1] * v)
     # the reconstructed frame must be a proper orthonormal basis
     if abs(float(np.dot(u, v))) > 1e-9 or \
             abs(float(np.dot(u, u) - 1.0)) > 1e-9:
-        raise SystemExit("reconstruct: child frame is not orthonormal")
+        raise SystemExit(
+            _("reconstruct: child frame is not orthonormal"))
     return origin, u, v
 
 
@@ -819,6 +843,7 @@ def reconstruct_run(args, model_out, meta_path) -> None:
     """
     import trimesh
 
+    _setup_lang(args.lang)
     data = json.loads(meta_path.read_text(encoding="utf-8"))
     triangles: list[np.ndarray] = []
     n_facets = 0
@@ -854,7 +879,8 @@ def reconstruct_run(args, model_out, meta_path) -> None:
         n_facets += len(net["facets"])
 
     if not triangles:
-        raise SystemExit("reconstruct: no triangles in the unfold metadata")
+        raise SystemExit(
+            _("reconstruct: no triangles in the unfold metadata"))
     verts = np.vstack(triangles)
     # round like the sheet export: full float64 coordinates survive an
     # STL round trip badly (float32 quantisation)
@@ -883,19 +909,22 @@ def reconstruct_run(args, model_out, meta_path) -> None:
     ext = model_out.suffix.lower()
     if ext not in (".stl", ".obj", ".ply"):
         raise SystemExit(
-            f"Unsupported model format '{ext}' - use stl, obj or ply.")
+            _("Unsupported model format '{ext}' - use stl, obj or ply.")
+            .format(ext=ext))
     model_out.parent.mkdir(parents=True, exist_ok=True)
     mesh.export(model_out)
-    print(f"Reconstructed {n_facets} facet(s) from "
-          f"{len(data['nets'])} net(s) "
-          f"({len(mesh.faces)} triangles, watertight: "
-          f"{bool(mesh.is_watertight)}).")
-    print(f"Model: {mesh.extents[0]:.1f} x {mesh.extents[1]:.1f} x "
-          f"{mesh.extents[2]:.1f} mm written to {model_out}")
+    print(_("Reconstructed {n} facet(s) from {m} net(s) "
+            "({t} triangles, watertight: {w}).").format(
+                n=n_facets, m=len(data["nets"]), t=len(mesh.faces),
+                w=bool(mesh.is_watertight)))
+    print(_("Model: {x:.1f} x {y:.1f} x {z:.1f} mm written to {out}")
+          .format(x=mesh.extents[0], y=mesh.extents[1], z=mesh.extents[2],
+                  out=model_out))
 
 
 def run(args) -> None:
     """--unfold entry point (dispatched from slicer.main)."""
+    _setup_lang(args.lang)
     mesh = slicer.load_mesh(str(args.input), args.scale, args.height)
     facets, nets, folds, cuts, face2facet = unfold_mesh(
         mesh, merge=not args.unfold_no_merge)
@@ -910,16 +939,18 @@ def run(args) -> None:
     n_val = sum(1 for net in nets for fold in net.folds
                 if fold[2] == "valley")
     n_tabs = sum(len(net.tabs) for net in nets)
-    print(f"Unfolded {args.input}: {len(facets)} facets, {len(nets)} net(s)")
-    print(f"Fold length {fold_len:.1f} mm "
-          f"({n_mtn} mountain / {n_val} valley), cut length {cut_len:.1f} mm, "
-          f"{n_tabs} glue tab(s), {len(cuts)} numbered glue edge(s)")
+    print(_("Unfolded {inp}: {f} facets, {n} net(s)").format(
+        inp=args.input, f=len(facets), n=len(nets)))
+    print(_("Fold length {fl:.1f} mm ({m} mountain / {v} valley), "
+            "cut length {cl:.1f} mm, {t} glue tab(s), {c} numbered "
+            "glue edge(s)").format(fl=fold_len, m=n_mtn, v=n_val,
+                                    cl=cut_len, t=n_tabs, c=len(cuts)))
     net_area = sum(sum(p.area for p in n.polys.values()) for n in nets)
     total_overlap = sum(n.overlap for n in nets)
     if total_overlap > 1e-6 * max(net_area, 1.0):
-        print(f"WARNING: the nets overlap themselves by {total_overlap:.1f} "
-              f"mm^2 - unfoldings of strongly curved surfaces can "
-              f"self-intersect.", file=sys.stderr)
+        print(_("WARNING: the nets overlap themselves by {o:.1f} mm^2 - "
+                "unfoldings of strongly curved surfaces can "
+                "self-intersect.").format(o=total_overlap), file=sys.stderr)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     sheets = layout_nets(nets, args.sheet_width, args.sheet_height,
@@ -936,12 +967,14 @@ def run(args) -> None:
                 export_dxf(out, sheet_nets, args.sheet_width,
                            args.sheet_height)
             n_files += 1
-            print(f"Sheet {k}: {len(sheet_nets)} net(s) -> {out}")
+            print(_("Sheet {k}: {n} net(s) -> {out}").format(
+                k=k, n=len(sheet_nets), out=out))
     # reconstruction metadata: lets --reconstruct fold the nets back
     # into the 3D model without the original mesh
     _write_meta(args.output_dir / META_NAME, mesh, facets, nets, folds,
                 face2facet)
     # count written files, not layouts: every layout is exported once
     # per format (svg + dxf = two files per sheet)
-    print(f"Done: {len(sheets)} sheet(s) x {len(formats)} format(s) = "
-          f"{n_files} file(s) in {args.output_dir}/")
+    print(_("Done: {s} sheet(s) x {f} format(s) = {n} file(s) in {d}/")
+          .format(s=len(sheets), f=len(formats), n=n_files,
+                  d=args.output_dir))

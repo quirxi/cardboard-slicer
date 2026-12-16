@@ -716,3 +716,54 @@ msgid ""
 msgstr ""
 "Hinweis: Die gestaffelten Halbnuten füllen die Kreuzungen \u2013 es bleiben "
 "nur dünne Spiel- und Kerf-Lücken, wo sich die Platten treffen."
+
+msgid "--reconstruct cannot be combined with --unfold."
+msgstr "--reconstruct kann nicht mit --unfold kombiniert werden."
+
+msgid "--unfold cannot be combined with --interlock."
+msgstr "--unfold kann nicht mit --interlock kombiniert werden."
+
+msgid "--unfold: keep every triangle as its own facet instead of merging coplanar neighbours into larger pieces"
+msgstr "--unfold: jedes Dreieck als eigene Facette behalten statt koplanare Nachbarn zu größeren Teilen zu verschmelzen"
+
+msgid "Done: {s} sheet(s) x {f} format(s) = {n} file(s) in {d}/"
+msgstr "Fertig: {s} Bogen/Bögen x {f} Format/Formate = {n} Datei(en) in {d}/"
+
+msgid "Fold length {fl:.1f} mm ({m} mountain / {v} valley), cut length {cl:.1f} mm, {t} glue tab(s), {c} numbered glue edge(s)"
+msgstr "Faltlänge {fl:.1f} mm ({m} Berg / {v} Tal), Schnittlänge {cl:.1f} mm, {t} Klebetab(s), {c} nummerierte Klebekante(n)"
+
+msgid "Model: {x:.1f} x {y:.1f} x {z:.1f} mm written to {out}"
+msgstr "Modell: {x:.1f} x {y:.1f} x {z:.1f} mm geschrieben nach {out}"
+
+msgid "Reconstructed {n} facet(s) from {m} net(s) ({t} triangles, watertight: {w})."
+msgstr "{n} Facette(n) aus {m} Netz/Netzen rekonstruiert ({t} Dreiecke, wasserdicht: {w})."
+
+msgid "Sheet {k}: {n} net(s) -> {out}"
+msgstr "Bogen {k}: {n} Netz/Netze -> {out}"
+
+msgid "Unfold a low-poly mesh into a foldable 2D net (papercraft style) instead of slicing it into layers"
+msgstr "Faltet ein Low-Poly-Mesh in ein faltbares 2D-Netz (Papercraft-Stil), statt es in Schichten zu schneiden"
+
+msgid "Unfolded {inp}: {f} facets, {n} net(s)"
+msgstr "{inp} entfaltet: {f} Facette(n), {n} Netz/Netze"
+
+msgid "Unsupported model format '{ext}' - use stl, obj or ply."
+msgstr "Nicht unterstütztes Modellformat '{ext}' – bitte stl, obj oder ply verwenden."
+
+msgid "WARNING: the nets overlap themselves by {o:.1f} mm^2 - unfoldings of strongly curved surfaces can self-intersect."
+msgstr "WARNUNG: Die Netze überlappen sich selbst um {o:.1f} mm² – Entfaltungen stark gekrümmter Flächen können sich selbst überschneiden."
+
+msgid "reconstruct: child frame is degenerate"
+msgstr "reconstruct: Kind-Frame ist entartet"
+
+msgid "reconstruct: child frame is not orthonormal"
+msgstr "reconstruct: Kind-Frame ist nicht orthonormal"
+
+msgid "reconstruct: degenerate fold edge"
+msgstr "reconstruct: entartete Faltkante"
+
+msgid "reconstruct: fold edge length differs between the sides"
+msgstr "reconstruct: Faltkantenlänge unterscheidet sich zwischen den Seiten"
+
+msgid "reconstruct: no triangles in the unfold metadata"
+msgstr "reconstruct: keine Dreiecke in den Unfold-Metadaten"

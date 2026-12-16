@@ -85,6 +85,8 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-spacing` | Ebenen-Abstand pro Familie in mm, z. B. `25` oder `20,30` (zwei Werte = eine pro Familie) | `auto` |
 | `--interlock-adaptive` | Adaptive Ebenen-Abstände im Auto-Modus: Ebenen folgen der Oberflächenkrümmung; `FAKTOR` 0..1 mischt Richtung uniformem Raster | aus (bei Angabe ohne Wert: `FAKTOR` 1) |
 | `--interlock-joints` | Kreuzungs-Stil: `half` = gestaffelte Halbtiefen-Nuten, die jede Kreuzung komplett füllen (Standard), `through` = klassische Durchgangsnuten mit kleiner Lücke je Kreuzung | `half` |
+| `--unfold` | Unfold-Modus: faltet ein Low-Poly-Mesh in ein Papercraft-Netz mit Berg-/Tal-Falzlinien, Klebetabs und Kantennummern statt es in Schichten zu schneiden (siehe [Unfold-Modus](#unfold-modus-papercraft-netze)); nicht kombinierbar mit `--interlock` | aus |
+| `--unfold-no-merge` | `--unfold`: jedes Dreieck bleibt eine eigene Facette statt koplanarer Nachbarn zu größeren Teilen zu verschmelzen (exakte Rekonstruktion, viele mehr Falzlinien) | aus |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
@@ -143,7 +145,15 @@ Steckmodell aus 4-mm-Karton, Plattenfamilien unter 60 Grad:
 python3 slicer.py modell.stl --thickness 4 --interlock --interlock-angle 60
 ```
 
+Low-Poly-Hase als Papercraft-Netz, beide Formate:
+
+```bash
+python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
+```
+
 ## Funktionsweise
+
+![Layering](docs/images/layers.png)
 
 1. **Laden** – Mesh via `trimesh` (STL/OBJ/PLY), Warnung bei nicht wasserdichten Modellen.
 2. **Schneiden** – pro Schicht ein Schnitt in der Mittenebene (`z_min + (i + 0.5) * Dicke`),
@@ -197,6 +207,8 @@ python3 slicer.py modell.stl --thickness 4 --interlock --interlock-angle 60
    Laser-Workflows.
 
 ## Interlock-Modus (Steckplatten)
+
+![Interlock](docs/images/interlock.png)
 
 Mit `--interlock` wird das Modell nicht in horizontale Schichten geschnitten,
 sondern entlang **zweier Familien paralleler Ebenen** (Azimut
@@ -409,6 +421,53 @@ legen. In Inkscape erscheinen beide zusätzlich als Ebenen „CUT (cut)“ und
 „LABEL (engrave)“; Software ohne Ebenen-Unterstützung liest nur die Farben. Für
 Textgravur in der Lasersoftware ggf. *Objekt in Pfad* wandeln.
 
+## Unfold-Modus (Papercraft-Netze)
+
+Mit `--unfold` wird ein Low-Poly-Mesh in ein faltbares 2D-Netz verwandelt
+(Papercraft-/Pepakura-Stil): koplanare Nachbarn werden zu größeren Facetten
+verschmolzen, die Facetten mit einem minimalen Satz Schnitte in die Ebene
+gefaltet, Falzlinien als **Berg** oder **Tal** markiert, Klebetabs und
+passende Kantennummern ergänzt (dieselbe Nummer markiert beide Seiten jeder
+Klebekante) und die Netze auf die Bögen genestet.
+
+![Unfold](docs/images/unfold.png)
+
+```bash
+python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
+```
+
+Das SVG gruppiert die Ausgabe nach Operation – `cuts`, `tabs`,
+`fold-mountain`, `fold-valley` und `numbers` – damit die Lasersoftware
+unterschiedliche Leistungen zuweisen kann (durchtrennen / Falze ritzen). In
+der DXF-Datei erscheint dieselbe Aufteilung als Layer `UNFOLD_CUT`,
+`UNFOLD_TAB`, `UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` und `UNFOLD_TEXT`.
+
+Low-Poly heißt: wasserdichte Meshes mit einigen hundert bis wenigen
+Tausend Faces. Die Teile werden geschnitten, die Falze geritzt und die
+nummerierten Kanten verklebt. Stark gekrümmte Flächen (Röhren, Kugeln)
+lassen sich nicht ohne Selbstüberschneidung des Netzes flach legen –
+zusätzliche Schnitte lösen das (geplant: `--unfold-cuts FILE` für das
+manuelle Übersteuern der automatischen Schnittausswahl).
+
+### Rückfalten als Prüfung
+
+Wie die anderen beiden Modi schreibt der Unfold-Modus
+Rekonstruktions-Metadaten (`unfold-meta.json` neben den Bögen).
+`--reconstruct` faltet die Netze entlang des Falz-Graphen zurück – der
+Frame jeder Facette wird aus der geteilten 3D-Kante und der gespeicherten
+Facetten-Normale hergeleitet, das Ergebnis ist also eine unabhängige
+Prüfung, dass das Entfalten die Geometrie erhalten hat:
+
+```bash
+python3 slicer.py --reconstruct out_unfold      # schreibt reconstructed.stl
+```
+
+Gemergte Facetten können auf gekrümmten Flächen leicht über ihre
+Ausgleichsebene hinausragen (Bow), und die Rückfaltung integriert diesen
+Bow (rund 1,5 mm Drift bei `tests/teardrop-hollow`). `--unfold-no-merge`
+lässt jedes Dreieck als eigene Facette und rekonstruiert exakt – um den
+Preis deutlich mehr Falzlinien.
+
 ## Hinweise für den Zusammenschnitt
 
 - **Beschriftung** mit gravieren/schwach schneiden (blaue Layer/Gruppe als eigene
@@ -443,6 +502,7 @@ python3 slicer.py --reconstruct out --model check.stl  # baut das Modell aus den
 python3 tests/check_readme_sync.py       # prüft, ob README.md und README-de.md synchron bleiben
 python3 tests/check_interlock.py tests/cube/cube.stl --thickness 4   # prüft einen Interlock-Export gegen den neu gerechneten Plan
 python3 tests/check_interlock_reconstruction.py tests/cube/cube.stl --thickness 4   # Round-Trip: Interlock-Export -> --reconstruct -> Geometrieprüfung
+python3 tests/check_unfold.py tests/t-rex/t-rex.stl   # Unfold-Audit + Rückfaltung via --reconstruct
 ```
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
@@ -450,4 +510,7 @@ Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=1
 `tests/teardrop/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
 (hohler, auf der Seite liegender Tropfen) enthalten Praxis-Stresstestmodelle für
 Packqualität, Nesting-Geschwindigkeit und Passloch-Platzierung; siehe README im
-jeweiligen Verzeichnis.
+jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan
+eines Hasen für den Unfold-Modus, und `python3 tests/make_test_models.py`
+generiert außerdem `tests/t-rex/`, ein kastigen 364-Faces-T-Rex als
+Unfold-Ziel.
