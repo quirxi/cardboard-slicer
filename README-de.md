@@ -152,12 +152,16 @@ Papercraft. Falzlinien ritzen, Netze ausschneiden, falten und kleben:
 heraus kommt eine hohle Schale der Originalform. Details:
 [Unfold-Modus](#unfold-modus-papercraft-netze).
 
-Hochauflösende Scans lassen sich zuerst mit `--unfold --reduce-faces PCT`
-vereinfachen: Das Mesh wird auf PCT Prozent seiner Dreiecke reduziert und
-die Bögen werden aus dem Low-Poly-Modell geschnitten (das reduzierte Mesh
-liegt neben den Bögen). Der 50.000-Dreiecke-T-Rex oben braucht für ein
-faltbares Papercraft-Modell etwa 5.000 Dreiecke:
-`--unfold --reduce-faces 10`.
+Papercraft funktioniert am besten mit einigen hundert Faces (etwa
+200-500): größere, leichter schneidbare Teile, weniger Falzlinien und
+weniger nummerierte Kanten. Hochauflösende Scans sollten deshalb zuerst
+reduziert werden. Prüfe den Prozentsatz, den dein Modell braucht:
+`--reduce-faces PCT` behält PCT Prozent der Dreiecke – ein
+50.000-Dreiecke-Scan landet mit rund `--reduce-faces 0.5` bis
+`--reduce-faces 1` im Bereich 200-500. Erst eigenständig laufen lassen,
+das Low-Poly-Ergebnis ansehen, dann in einem Zug die Bögen daraus
+schneiden mit `--unfold --reduce-faces PCT` (das reduzierte Mesh liegt
+neben den Bögen).
 
 <a id="installation"></a>
 ## Installation
@@ -237,6 +241,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--interlock-joints` | Kreuzungs-Stil: `half` = gestaffelte Halbtiefen-Nuten, die jede Kreuzung komplett füllen (Standard), `through` = klassische Durchgangsnuten mit kleiner Lücke je Kreuzung | `half` |
 | `--unfold` | Unfold-Modus: faltet ein Low-Poly-Mesh in ein Papercraft-Netz mit Berg-/Tal-Falzlinien, Klebetabs und Kantennummern statt es in Schichten zu schneiden (siehe [Unfold-Modus](#unfold-modus-papercraft-netze)); nicht kombinierbar mit `--interlock` | aus |
 | `--unfold-no-merge` | `--unfold`: jedes Dreieck bleibt eine eigene Facette statt koplanarer Nachbarn zu größeren Teilen zu verschmelzen (exakte Rekonstruktion, viele mehr Falzlinien) | aus |
+| `--unfold-no-nest` | `--unfold`: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe) | aus |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
 | `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
@@ -555,6 +560,14 @@ zusätzliche Schnitte umgewandelt, bis jedes Netz unter
 `--unfold-max-overlap` bleibt (1 % der jeweiligen Netzfläche; `0`
 deaktiviert die Zusatzschnitte). Manuelles Übersteuern der automatischen
 Schnittausswahl ist geplant (`--unfold-cuts FILE`).
+
+Die Netze werden mit der echten Nesting-Engine gepackt (derselbe
+8-Strategien-Packer wie im Layering-Modus), behalten also einen echten
+Schnittabstand und wandern auf weitere Bögen, statt sich zu überlappen.
+`--unfold-no-nest` fällt auf das einfache Regal-Layout von links nach
+rechts zurück (Debug-Hilfe). Für Papercraft etwa 200-500 Faces anpeilen
+und vorher mit `--reduce-faces` reduzieren (siehe oben) – bei dieser
+Auflösung lassen sich stark gekrümmte Scans deutlich sauberer entfalten.
 
 <a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
