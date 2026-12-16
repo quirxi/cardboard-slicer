@@ -796,6 +796,17 @@ def _child_frame(parent_frame: tuple, parent_edge, child_edge,
             "reconstruct: fold edge length differs between the sides")
     n = np.asarray(child_normal, dtype=float)
     u = (a * w - b * np.cross(n, w)) / length2
+    # merged facets can bow slightly off their fitted plane, so the
+    # stored normal is not exactly perpendicular to every edge of the
+    # facet (bow ~1e-3 mm) and the solved u picks up a tiny error.
+    # Gram-Schmidt against n and renormalize: the induced distortion
+    # stays orders of magnitude below the export rounding, while the
+    # frame is exactly orthonormal again.
+    u = u - n * float(u @ n)
+    norm_u = float(np.linalg.norm(u))
+    if norm_u < 1e-12:
+        raise SystemExit("reconstruct: child frame is degenerate")
+    u = u / norm_u
     v = np.cross(n, u)
     origin = e[0] - (c[0, 0] * u + c[0, 1] * v)
     # the reconstructed frame must be a proper orthonormal basis
