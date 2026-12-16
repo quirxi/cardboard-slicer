@@ -767,3 +767,9 @@ msgstr "reconstruct: Faltkantenlänge unterscheidet sich zwischen den Seiten"
 
 msgid "reconstruct: no triangles in the unfold metadata"
 msgstr "reconstruct: keine Dreiecke in den Unfold-Metadaten"
+
+msgid "--layer cannot be combined with --interlock or --unfold."
+msgstr "--layer kann nicht mit --interlock oder --unfold kombiniert werden."
+
+msgid "Run in layering mode explicitly (stacked horizontal layers). This is the default when neither --interlock nor --unfold is given"
+msgstr "Layering-Modus explizit ausführen (gestapelte horizontale Schichten). Das ist der Default, wenn weder --interlock noch --unfold angegeben ist"

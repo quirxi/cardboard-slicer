@@ -79,6 +79,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--top-label` | Wo das Label der obersten Schicht landet: `underside` schneidet die oberste Schicht gespiegelt, sodass das Label auf die verdeckte Unterseite graviert wird (mit dem Label nach unten kleben; beide Kartonflächen sollten gleich aussehen), `visible` lässt es nach dem Zusammenbau lesbar, `none` lässt es weg | `underside` |
 | `--layers` | Nur diese Ebenen exportieren, z. B. `1,3,7-10` – zum Nachschneiden einzelner Konturen; das Lochmuster wird aus dem Gesamtlauf berechnet, damit Nachschnitt-Teile auf dieselben Dübel passen | alle |
 | `--single-parts` | Eine nummerierte Datei pro Teil (`001.svg`, `002.svg` …, enger ViewBox, transparenter Hintergrund) statt genesteter Bögen | aus |
+| `--layer` | Layering-Modus explizit anfordern (gestapelte horizontale Schichten); das ist der Default, wenn weder `--interlock` noch `--unfold` angegeben ist; nicht kombinierbar mit `--interlock` oder `--unfold` | aus |
 | `--interlock` | Interlock-Modus: zerlegt das Modell in zwei Familien ineinander gesteckter Platten statt in gestapelte Schichten (siehe [Interlock-Modus](#interlock-modus-steckplatten)); nicht kombinierbar mit `--holes`, `--hole-position`, `--layers`, `--reconstruct` und `--top-label`-Werten außer `underside` | aus |
 | `--interlock-angle` | Azimut-Winkel zwischen den beiden Plattenfamilien in Grad; 90 = klassisches Kreuz | `90` |
 | `--interlock-tilt` | Kippung jeder Plattenfamilie aus der Vertikalen, z. B. `10,-15` | `0,0` |
