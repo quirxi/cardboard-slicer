@@ -336,8 +336,12 @@ def _rigid_map(src_a, src_b, dst_a, dst_b) -> tuple[np.ndarray, np.ndarray]:
         raise SystemExit("degenerate fold edge (zero length)")
     # A rigid map cannot change the edge length; the accumulated
     # coordinates come from the same 3D edge, so any difference is pure
-    # float noise - but guard it anyway so drift cannot hide.
-    if abs(len_src - len_dst) > 1e-6 * max(1.0, len_src):
+    # float noise - but guard it anyway so drift cannot hide. STL stores
+    # vertices as float32: for large models the storage error alone is
+    # up to ~1e-4 relative on short edges (e.g. 1.29 mm edge on a
+    # 300 mm model: two vertex errors of ~3e-5 mm each), so the guard
+    # must stay well above that while still catching real drift.
+    if abs(len_src - len_dst) > 1e-4 * max(1.0, len_src):
         raise SystemExit(
             f"fold edge length mismatch: {len_src:.6f} vs {len_dst:.6f}")
     d_src = d_src / len_src
