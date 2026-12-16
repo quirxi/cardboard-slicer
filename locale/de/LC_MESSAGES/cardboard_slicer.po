@@ -767,3 +767,12 @@ msgstr "reconstruct: Faltkantenlänge unterscheidet sich zwischen den Seiten"
 
 msgid "reconstruct: no triangles in the unfold metadata"
 msgstr "reconstruct: keine Dreiecke in den Unfold-Metadaten"
+
+msgid "--unfold: max allowed net self-overlap in percent of the net area; fold edges are converted to extra cuts until the nets stay below it (default: 1.0; 0 disables the extra cuts)"
+msgstr "--unfold: maximal zulässige Selbstüberlappung der Netze in Prozent der Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis die Netze darunter bleiben (Standard: 1.0; 0 deaktiviert die Zusatzschnitte)"
+
+msgid "Overlap: {n} extra cut(s) to keep the nets flat (self-overlap {pct:.1f} % of the net area)."
+msgstr "Überlappung: {n} zusätzliche(r) Schnitt(e), damit die Netze flach bleiben (Selbstüberlappung {pct:.1f} % der Netzfläche)."
+
+msgid "PCT"
+msgstr "PCT"
