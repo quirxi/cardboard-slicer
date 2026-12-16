@@ -141,8 +141,10 @@ Montageanleitung: [Interlock-Modus](#interlock-modus-steckplatten).
 
 ![Unfolding: aus den Bögen rekonstruiert](docs/images/how-unfolding-after.png)
 
-Quelle: `tests/t-rex-blocky/t-rex-blocky.stl` – erzeugt mit `--unfold`
-und mit `--reconstruct` wieder zusammengesetzt.
+Quelle: `tests/t-rex/t-rex.stl` (ein 50.000-Dreiecke-Scan) – erzeugt mit
+`--unfold` (110 automatische Überlappungs-Schnitte halten die 111 Netze
+unter dem 1,0-%-Selbstüberlappungs-Budget) und mit `--reconstruct` wieder
+zusammengesetzt.
 
 Ein Low-Poly-Mesh wird geschnitten und zu flachen Netzen entfaltet – mit
 Berg-/Tal-Falzlinien, Klebetabs und nummerierten Kanten, wie im
