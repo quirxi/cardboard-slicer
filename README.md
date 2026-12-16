@@ -14,7 +14,110 @@ core structure (see [Interlock mode](#interlock-mode-slot-together-plates)).
 
 A German version of this document is available in [README-de.md](README-de.md).
 
+## How it works
+
+Cardboard Slicer has three modes, selected with one flag each:
+
+| Mode | Flag | What it produces |
+| --- | --- | --- |
+| Layering | `--layer` | stacked horizontal layers, glued over dowels (default when no mode flag is given) |
+| Interlocking | `--interlock` | two families of weaving plates held together by slots - no glue needed |
+| Unfolding | `--unfold` | a papercraft net with fold lines, glued back into a hollow shell |
+
+Every mode exports real laser-ready sheets and comes with `--reconstruct`,
+which rebuilds a 3D model from the exported sheets - so you can verify the
+result on screen before spending cardboard. Each subsection below shows the
+source model first and what the mode + `--reconstruct` make of it.
+
+### Layering mode (`--layer`)
+
+![Layering: source model](docs/images/how-layering-before.png)
+
+![Layering: reconstructed from the sheets](docs/images/how-layering-after.png)
+
+Source: `tests/teardrop-lamp/teardrop-lamp.stl` - produced with
+`--layer --thickness 5 --scale 0.6` and rebuilt with `--reconstruct`.
+
+The model is cut into horizontal slices of cardboard; registration holes
+align the stack while gluing, labels encode the layer order and are hidden
+after assembly. The pipeline in detail:
+
+1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
+2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
+   the result is closed polygons with holes (e.g. through-openings).
+3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
+   keeping the outer dimensions correct after cutting.
+4. **Nesting** – shelf packing (largest parts first, several rotation angles)
+   plus a relocation pass: parts from crowded sheets are moved into free space
+   on other sheets using exact contour-level placement, including the hollow
+   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
+   if a part does not fit, the program aborts with a clear message. Several
+   packing strategies (different part orderings and relocation settings) run
+   in parallel worker processes (`--workers`, default: all cores minus 2,
+   up to 8 strategies);
+   the layout with the fewest sheets wins, and ties keep the default strategy
+   so results stay reproducible.
+5. **Registration holes** – the layers are drilled automatically (`--no-holes`
+   turns this off) in one or more **segments**: solid rotationally symmetric bodies (circular,
+   cavity-free cross sections) get a single dowel, everything else – including
+   hollow rotationally symmetric bodies, where a single off-centre dowel would
+   let the layers tilt out of the stacking plane – a pair of holes as far apart as
+   possible. Each segment is carried by a contiguous run of layers; where the
+   model changes too much (overhangs, narrowing tip), the next segment starts at
+   the last drilled layer of the previous one – the **transition layer carries
+   both hole sets**, so the new dowels anchor in the lower stack. The dowels
+   never emerge on the visible surface: the first and last segments end one
+   layer inside the outer faces, and every segment start rests on the material
+   of the layer below – dowel ends stay buried in blind holes even where a
+   layer overhangs the one beneath it, so the glued model's surface stays
+   completely hole-free. The bottom/top layers are aligned by hand. The console
+   prints every segment with its dowel length (segment height). Layers that no
+   segment covers are reported and must be aligned by hand when gluing.
+   `--hole-position` overrides the automatic placement with a fixed position.
+   Parts may still be rotated on the sheet for a denser packing – during
+   assembly each part is aligned by sliding it onto the dowels.
+6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
+   **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
+   Labels are planned so they **disappear after assembly**: each label sits in
+   the area that the neighbouring layer covers (fallback: anywhere on the
+   contour, with a console note). The topmost layer's label goes to the hidden
+   underside by default (`--top-label underside`): the layer is cut mirrored,
+   its label text ends in ` u`, and it must be glued label-down.
+   With `--layers` only the selected layers are exported (holes stay at the
+   position computed from the full model, so re-cut parts fit the same dowels);
+   with `--single-parts` each part becomes its own numbered file without a
+   sheet, ready for scripted laser workflows.
+
+### Interlocking mode (`--interlock`)
+
+![Interlocking: source model](docs/images/how-interlocking-before.png)
+
+![Interlocking: reconstructed from the sheets](docs/images/how-interlocking-after.png)
+
+Source: `tests/teardrop-hollow/teardrop_hollow.stl` - produced with
+`--interlock --thickness 5 --scale 0.6` and rebuilt with `--reconstruct`.
+
+Two families of (usually vertical) plates weave together in staggered
+half-depth slots that fill every crossing completely - the reconstruction
+above shows the slot grid the model is cut into. Assembly needs no glue;
+details and assembly instructions: [Interlock mode](#interlock-mode-slot-together-plates).
+
+### Unfolding mode (`--unfold`)
+
+![Unfolding: source model](docs/images/how-unfolding-before.png)
+
+![Unfolding: reconstructed from the sheets](docs/images/how-unfolding-after.png)
+
+Source: `tests/t-rex-blocky/t-rex-blocky.stl` - produced with `--unfold`
+and rebuilt with `--reconstruct`.
+
+A low-poly mesh is cut open and unfolded into flat nets with
+mountain/valley fold lines, glue tabs and numbered edges - papercraft
+style. Score the fold lines, cut the nets, fold and glue: the result is
+a hollow shell of the original shape. Details: [Unfold mode](#unfold-mode-papercraft-nets).
+
 ## Installation
+
 
 A virtual environment is recommended (mandatory on Arch/EndeavourOS, since the
 system Python is protected by PEP 668):
@@ -147,56 +250,6 @@ Low-poly bunny as papercraft net, both formats:
 ```bash
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
-
-## How it works
-
-![Layering](docs/images/layers.png)
-
-1. **Load** – mesh via `trimesh` (STL/OBJ/PLY), warning for non-watertight models.
-2. **Slice** – one cut per layer at the mid-plane (`z_min + (i + 0.5) * thickness`);
-   the result is closed polygons with holes (e.g. through-openings).
-3. **Kerf compensation** – optional: contours are buffered outwards by `kerf / 2`,
-   keeping the outer dimensions correct after cutting.
-4. **Nesting** – shelf packing (largest parts first, several rotation angles)
-   plus a relocation pass: parts from crowded sheets are moved into free space
-   on other sheets using exact contour-level placement, including the hollow
-   interior of ring-shaped parts. Filling starts at the top edge of the sheet;
-   if a part does not fit, the program aborts with a clear message. Several
-   packing strategies (different part orderings and relocation settings) run
-   in parallel worker processes (`--workers`, default: all cores minus 2,
-   up to 8 strategies);
-   the layout with the fewest sheets wins, and ties keep the default strategy
-   so results stay reproducible.
-5. **Registration holes** – the layers are drilled automatically (`--no-holes`
-   turns this off) in one or more **segments**: solid rotationally symmetric bodies (circular,
-   cavity-free cross sections) get a single dowel, everything else – including
-   hollow rotationally symmetric bodies, where a single off-centre dowel would
-   let the layers tilt out of the stacking plane – a pair of holes as far apart as
-   possible. Each segment is carried by a contiguous run of layers; where the
-   model changes too much (overhangs, narrowing tip), the next segment starts at
-   the last drilled layer of the previous one – the **transition layer carries
-   both hole sets**, so the new dowels anchor in the lower stack. The dowels
-   never emerge on the visible surface: the first and last segments end one
-   layer inside the outer faces, and every segment start rests on the material
-   of the layer below – dowel ends stay buried in blind holes even where a
-   layer overhangs the one beneath it, so the glued model's surface stays
-   completely hole-free. The bottom/top layers are aligned by hand. The console
-   prints every segment with its dowel length (segment height). Layers that no
-   segment covers are reported and must be aligned by hand when gluing.
-   `--hole-position` overrides the automatic placement with a fixed position.
-   Parts may still be rotated on the sheet for a denser packing – during
-   assembly each part is aligned by sliding it onto the dowels.
-6. **Export** – DXF and SVG with a consistent color convention and Inkscape layers:
-   **red = cut (`CUT`), blue = engrave/mark (`LABEL`)**, dimensions in mm.
-   Labels are planned so they **disappear after assembly**: each label sits in
-   the area that the neighbouring layer covers (fallback: anywhere on the
-   contour, with a console note). The topmost layer's label goes to the hidden
-   underside by default (`--top-label underside`): the layer is cut mirrored,
-   its label text ends in ` u`, and it must be glued label-down.
-   With `--layers` only the selected layers are exported (holes stay at the
-   position computed from the full model, so re-cut parts fit the same dowels);
-   with `--single-parts` each part becomes its own numbered file without a
-   sheet, ready for scripted laser workflows.
 
 ## Interlock mode (slot-together plates)
 
