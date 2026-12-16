@@ -14,6 +14,7 @@ core structure (see [Interlock mode](#interlock-mode-slot-together-plates)).
 
 A German version of this document is available in [README-de.md](README-de.md).
 
+<a id="contents"></a>
 ## Contents
 
 - [How it works](#how-it-works)
@@ -35,6 +36,7 @@ A German version of this document is available in [README-de.md](README-de.md).
 - [Translations (i18n)](#translations-i18n)
 - [Tests](#tests)
 
+<a id="how-it-works"></a>
 ## How it works
 
 Cardboard Slicer has three modes, selected with one flag each:
@@ -50,6 +52,7 @@ which rebuilds a 3D model from the exported sheets - so you can verify the
 result on screen before spending cardboard. Each subsection below shows the
 source model first and what the mode + `--reconstruct` make of it.
 
+<a id="layering-mode---layer"></a>
 ### Layering mode (`--layer`)
 
 ![Layering: source model](docs/images/how-layering-before.png)
@@ -109,6 +112,7 @@ after assembly. The pipeline in detail:
    with `--single-parts` each part becomes its own numbered file without a
    sheet, ready for scripted laser workflows.
 
+<a id="interlocking-mode---interlock"></a>
 ### Interlocking mode (`--interlock`)
 
 ![Interlocking: source model](docs/images/how-interlocking-before.png)
@@ -123,6 +127,7 @@ half-depth slots that fill every crossing completely - the reconstruction
 above shows the slot grid the model is cut into. Assembly needs no glue;
 details and assembly instructions: [Interlock mode](#interlock-mode-slot-together-plates).
 
+<a id="unfolding-mode---unfold"></a>
 ### Unfolding mode (`--unfold`)
 
 ![Unfolding: source model](docs/images/how-unfolding-before.png)
@@ -137,6 +142,7 @@ mountain/valley fold lines, glue tabs and numbered edges - papercraft
 style. Score the fold lines, cut the nets, fold and glue: the result is
 a hollow shell of the original shape. Details: [Unfold mode](#unfold-mode-papercraft-nets).
 
+<a id="installation"></a>
 ## Installation
 
 
@@ -160,6 +166,7 @@ The `ezdxf` dependency is only needed for DXF output/input: if you only
 generate SVG sheets (or reconstruct from SVG files), the program runs
 without it and reports how to install it if a DXF feature is used.
 
+<a id="usage"></a>
 ## Usage
 
 ```bash
@@ -184,6 +191,7 @@ With `--reconstruct` no input mesh is needed – the tool rebuilds a model
 from previously exported SVG or DXF sheets (see [Verify by
 reconstructing](#verify-by-reconstructing)).
 
+<a id="important-parameters"></a>
 ### Important parameters
 
 | Parameter | Meaning | Default |
@@ -220,6 +228,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--lang` | Language for messages: `auto`, `en`, `de` | `auto` |
 | `--version` | Show version and exact code state (git commit) and exit | – |
 
+<a id="examples"></a>
 ### Examples
 
 Cone from 2 mm cardboard, scaled to 150 mm height, with registration holes:
@@ -273,6 +282,7 @@ Low-poly bunny as papercraft net, both formats:
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
+<a id="interlock-mode-slot-together-plates"></a>
 ## Interlock mode (slot-together plates)
 
 ![Interlock](docs/images/interlock.png)
@@ -347,6 +357,7 @@ view along the A planes:              view along the B planes:
   automatically with a console note; every crossing is guaranteed to be
   slotted in both plates.
 
+<a id="reconstructing-interlock-sheets"></a>
 ### Reconstructing interlock sheets
 
 `--reconstruct DIR` also works on interlock exports – the tool detects the
@@ -378,6 +389,7 @@ matches that model's volume and stays inside the original bounds. The
 GitHub Actions workflow `.github/workflows/interlock-reconstruct.yml` runs
 this for all `tests/` models, oblique angles, kerf, DXF and single parts.
 
+<a id="verify-by-reconstructing"></a>
 ### Verify by reconstructing
 
 The cut sheets contain every layer contour plus its label – enough information
@@ -416,6 +428,7 @@ python3 slicer.py --reconstruct out --model check.stl
 The console prints the number of reconstructed layers, missing layers and the
 bounding box of the result.
 
+<a id="verify-the-reconstruction-automatically"></a>
 ### Verify the reconstruction automatically
 
 `tests/check_reconstruction.py ORIGINAL RECONSTRUCTED --thickness T` aligns the
@@ -428,6 +441,7 @@ when the reconstruction differs from the original by nothing but the staircase
 request for the models in `tests/`: slice (`--kerf 0 --holes`) →
 `--reconstruct` → check.
 
+<a id="color-convention-for-laser-software"></a>
 ### Color convention for laser software
 
 Assignment is done via colors, so it works independently of the software:
@@ -478,6 +492,7 @@ blue. In Inkscape both additionally appear as layers “CUT (cut)” and
 engraving in the laser software, convert text to paths (*Object to Path*) if
 needed.
 
+<a id="unfold-mode-papercraft-nets"></a>
 ## Unfold mode (papercraft nets)
 
 With `--unfold` a low-poly mesh is turned into a foldable 2D net
@@ -506,6 +521,7 @@ flatten without the net overlapping itself – additional cuts resolve
 that (planned: `--unfold-cuts FILE` for manual override of the
 automatic cut selection).
 
+<a id="verify-by-folding-back"></a>
 ### Verify by folding back
 
 Like the other two modes, unfold writes reconstruction metadata
@@ -524,6 +540,7 @@ surfaces, and the fold-back integrates that bow (about 1.5 mm drift on
 its own facet and reconstructs exactly – at the price of many more fold
 lines.
 
+<a id="cutting-notes"></a>
 ## Cutting notes
 
 - **Labels**: engrave or cut with low power (treat the blue layer/group as its own
@@ -537,6 +554,7 @@ lines.
 - Models should be **watertight** (“Make Manifold” / “3D-Print Toolbox” in Blender
   or `trimesh.repair`), otherwise contours may be missing.
 
+<a id="translations-i18n"></a>
 ## Translations (i18n)
 
 Messages use gettext. The source language is English; the German catalog lives in
@@ -549,6 +567,7 @@ catalog with:
 msgfmt -o locale/de/LC_MESSAGES/cardboard_slicer.mo locale/de/LC_MESSAGES/cardboard_slicer.po
 ```
 
+<a id="tests"></a>
 ## Tests
 
 ```bash
