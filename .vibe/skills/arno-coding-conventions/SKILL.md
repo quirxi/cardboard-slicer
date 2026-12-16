@@ -31,6 +31,7 @@ user-invocable: false
 
 - Stil: **Javadoc**.
 - Muss mit **Doxygen** generierbar sein (Javadoc-kompatible Doxygen-Tags verwenden, z. B. `@param`, `@return`, `@brief` wo nötig).
+- Python-Ausnahme: Doxygen-Tags sind dort unüblich – Docstrings folgen PEP 257 im Google-Stil (Beschreibungstext, dann `Args:`/`Returns:`/`Raises:`-Abschnitte). Doxygen mit Javadoc-Tags greift bei C/C++.
 - Jedes Projekt: README.md (Englisch) mit Ziel, Setup, Build, Nutzung; öffentliche APIs dokumentieren.
 
 ## Bibliotheken und Abhängigkeiten
