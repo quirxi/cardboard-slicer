@@ -499,8 +499,8 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     Greedy loop: score the candidate fold edges of the worst net by
     the total area of the overlap pairs they separate (the tree paths
     of the largest pairs are traced), cut the best-scoring edge,
-    repeat until the total overlap is below max_overlap (fraction of
-    the net area) or no overlapping pair is left. Every extra cut
+    repeat until EVERY net's overlap is below max_overlap (fraction
+    of that net's own area) or no overlapping pair is left. Every extra cut
     later becomes a glued joint (tabs + edge numbers), so fewer,
     well-chosen cuts matter.
 
@@ -510,19 +510,21 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     n_extra = 0
     for _ in range(max_iter):
         conflicts = {id(net): _net_conflicts(net) for net in nets}
-        total = sum(a for conf in conflicts.values() for a, _, _ in conf)
-        if total <= 0.0:
+
+        def _excess(net: Net) -> float:
+            # overlap area above this net's personal budget; every
+            # piece must be physically cuttable, so the check is per
+            # net - a global sum would let one badly folded net hide
+            # behind all the clean ones
+            total = sum(a for a, _, _ in conflicts[id(net)])
+            return total - max_overlap * sum(p.area for p in net.polys.values())
+
+        # dust-level overlap (sub-mm^2 slivers) never justifies a cut
+        if all(_excess(net) <= 1e-3 for net in nets):
             break
-        area_total = sum(sum(p.area for p in net.polys.values())
-                         for net in nets)
-        if total <= max_overlap * max(area_total, 1e-9):
-            break
-        # split the net with the largest single overlap pair first
-        net = max(nets, key=lambda n: max(
-            (a for a, _, _ in conflicts[id(n)]), default=0.0))
+        # split the net that overshoots its budget the most first
+        net = max(nets, key=_excess)
         conf = conflicts[id(net)]
-        if not conf:
-            continue
         fids = set(net.facets)
         net_folds = [f for f in folds if f[0] in fids and f[1] in fids]
         if not net_folds:
