@@ -76,6 +76,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--top-label` | Where the topmost layer's label goes: `underside` cuts the top layer mirrored so the label is engraved on the hidden underside (glue it label-down; both cardboard surfaces should look alike), `visible` keeps it readable after assembly, `none` omits it | `underside` |
 | `--layers` | Only export these layers, e.g. `1,3,7-10` – for re-cutting single contours; the hole pattern is computed from the full run, so re-cut parts fit the same dowels | all |
 | `--single-parts` | One numbered file per part (`001.svg`, `002.svg` …, tight viewBox, transparent background) instead of nested sheets | off |
+| `--layer` | Run in layering mode explicitly (stacked horizontal layers); this is the default when neither `--interlock` nor `--unfold` is given; not combinable with `--interlock` or `--unfold` | off |
 | `--interlock` | Interlock mode: cut the model into two families of weaving plates instead of stacked layers (see [Interlock mode](#interlock-mode-slot-together-plates)); not combinable with `--holes`, `--hole-position`, `--layers`, `--reconstruct` or `--top-label` values other than `underside` | off |
 | `--interlock-angle` | Azimuth angle between the two plate families in degrees; 90 = classic cross | `90` |
 | `--interlock-tilt` | Tilt of each plate family out of the vertical, e.g. `10,-15` | `0,0` |
