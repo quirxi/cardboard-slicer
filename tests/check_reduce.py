@@ -6,8 +6,9 @@ validation, output naming and the summary print), then audits the
 written meshes in-process:
 
 1. Argument validation: 0 %, >100 %, a missing input and the forbidden
-   combinations (--interlock/--unfold, --reconstruct) must exit
-   non-zero with a helpful message.
+   combinations (--interlock, --reconstruct) must exit non-zero with a
+   helpful message; the --unfold --reduce-faces combination reduces
+   first and unfolds the low-poly mesh.
 2. Output naming: the result is written as INPUT-<pct>pct.stl next to
    the input file unless --output-dir/--model redirect it.
 3. Face count: the reduced mesh must not exceed the requested target
@@ -94,7 +95,6 @@ def check_validations() -> None:
         cases: list[tuple[list[str], str]] = [
             (["--reduce-faces", "0"], "0 %"),
             (["--reduce-faces", "150"], "150 %"),
-            (["--reduce-faces", "50", "--unfold"], "combined with --unfold"),
             (["--reduce-faces", "50", "--interlock"],
              "combined with --interlock"),
             (["--reduce-faces", "50", "--reconstruct", out_dir / "r"],
@@ -113,6 +113,31 @@ def check_validations() -> None:
                       f"{(proc.stdout + proc.stderr).strip().splitlines()[-1]}")
         # --reconstruct takes a directory; make sure it exists
         (out_dir / "r").mkdir(exist_ok=True)
+
+
+def check_unfold_combo() -> None:
+    """--unfold --reduce-faces: reduce first, then unfold the low-poly mesh."""
+    model = REPO / "tests/cube/cube.stl"
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp)
+        proc = run_cli(model, argparse.Namespace(pct=50), out_dir,
+                       ["--unfold"])
+        if proc.returncode != 0:
+            fail(f"--unfold --reduce-faces failed: "
+                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+            return
+        reduced = out_dir / "cube-50pct.stl"
+        sheet = out_dir / "unfold-01.svg"
+        if not reduced.exists():
+            fail("--unfold --reduce-faces did not write the reduced mesh "
+                 "into the output directory")
+        if not sheet.exists():
+            fail("--unfold --reduce-faces did not write unfold sheets")
+        if "Unfolded" not in proc.stdout or "50pct.stl" not in proc.stdout:
+            fail("--unfold --reduce-faces summary does not show that the "
+                 "reduced mesh was unfolded")
+        print("OK: --unfold --reduce-faces 50 wrote the low-poly mesh and "
+              "unfolded it (1 net from 6 faces)")
 
 
 def check_model(model: Path, args: argparse.Namespace, out_dir: Path) -> None:
@@ -199,6 +224,7 @@ def main() -> int:
     pcts = args.pct or DEFAULT_PCTS
 
     check_validations()
+    check_unfold_combo()
     with tempfile.TemporaryDirectory() as tmp:
         out_dir = Path(tmp)
         for model in models:

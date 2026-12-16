@@ -143,6 +143,13 @@ mountain/valley fold lines, glue tabs and numbered edges - papercraft
 style. Score the fold lines, cut the nets, fold and glue: the result is
 a hollow shell of the original shape. Details: [Unfold mode](#unfold-mode-papercraft-nets).
 
+High-resolution scans can be simplified first with
+`--unfold --reduce-faces PCT`: the mesh is reduced to PCT percent of
+its faces and the nets are cut from the low-poly model (the reduced
+mesh is written next to the sheets). The 50 000-triangle t-rex above
+needs about 5 000 faces for a foldable papercraft model:
+`--unfold --reduce-faces 10`.
+
 <a id="installation"></a>
 ## Installation
 
@@ -219,7 +226,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--unfold` | Unfold mode: fold a low-poly mesh into a papercraft net with mountain/valley fold lines, glue tabs and numbered edges instead of slicing it into layers (see [Unfold mode](#unfold-mode-papercraft-nets)); not combinable with `--interlock` | off |
 | `--unfold-no-merge` | `--unfold`: keep every triangle as its own facet instead of merging coplanar neighbours into larger pieces (exact reconstruction, many more fold lines) | off |
 | `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
-| `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); not combinable with `--interlock`, `--unfold` or `--reconstruct` | – |
+| `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); standalone, or before `--unfold` to cut the nets from the low-poly model; not combinable with `--interlock` or `--reconstruct` | – |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |

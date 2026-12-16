@@ -1361,9 +1361,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("Reduce the mesh to PCT percent of its "
                                "faces (low-poly conversion, e.g. 10 keeps "
                                "one tenth of the triangles) and write "
-                               "INPUT-<pct>pct.stl; cannot be combined "
-                               "with --interlock, --unfold or "
-                               "--reconstruct"))
+                               "INPUT-<pct>pct.stl; standalone, or before "
+                               "--unfold to unfold the low-poly mesh; not "
+                               "with --interlock or --reconstruct"))
     parser.add_argument("--interlock-angle", type=float, default=90.0,
                         metavar=_("DEG"),
                         help=_("Azimuth angle between the two plate families "
@@ -1439,10 +1439,9 @@ def main(argv=None):
         raise SystemExit(
             _("--layer cannot be combined with --interlock or --unfold."))
     if args.reduce_faces is not None:
-        if args.interlock or args.unfold:
+        if args.interlock:
             raise SystemExit(
-                _("--reduce-faces cannot be combined with --interlock "
-                  "or --unfold."))
+                _("--reduce-faces cannot be combined with --interlock."))
         if args.reconstruct:
             raise SystemExit(
                 _("--reduce-faces cannot be combined with "
@@ -1458,6 +1457,14 @@ def main(argv=None):
         # otherwise (slicer records that below for reduce.output_path).
         args._explicit_outdir = "--output-dir" in argv
         import reduce as reduce_module
+        if args.unfold:
+            # Reduce first, then unfold the low-poly mesh: the nets are
+            # cut from the simplified model and the reduced model is
+            # written alongside the sheets.
+            args.input = str(reduce_module.reduce_to_file(args))
+            import unfold
+            unfold.run(args)
+            return
         reduce_module.run(args)
         return
     if args.reconstruct:
