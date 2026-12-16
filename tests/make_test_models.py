@@ -99,7 +99,10 @@ def main() -> None:
         box([18, 8, 8], [40, -14, 70]),
     ]
     trex = trimesh.boolean.union(parts, engine="manifold")
-    export(trex, "t-rex")
+    # blocky stand-in: kept under its own name because tests/t-rex now
+    # holds a real scanned low-poly T-Rex (50k triangles) that this
+    # generator must never overwrite
+    export(trex, "t-rex-blocky")
 
 
 if __name__ == "__main__":
