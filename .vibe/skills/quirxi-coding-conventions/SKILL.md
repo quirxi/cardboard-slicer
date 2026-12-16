@@ -1,5 +1,5 @@
 ---
-name: arno-coding-conventions
+name: quirxi-coding-conventions
 description: Arnos Coding-Konventionen - Umgebung (EndeavourOS, Ryzen 7 7840HS), LLVM-Style mit Allman-Klammern, Javadoc/Doxygen, gettext-i18n, Unit-Tests, Parallelisierung.
 user-invocable: false
 ---
