@@ -507,7 +507,7 @@ python3 tests/check_unfold.py tests/t-rex-blocky/t-rex-blocky.stl   # Unfold-Aud
 
 Die Kegelscheiben müssen linear um ~3 mm Radius pro Schicht abnehmen (r=30, h=100, t=10).
 
-`tests/teardrop/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
+`tests/teardrop-lamp/` (massives Tropfen-Prototypmodell) und `tests/teardrop-hollow/`
 (hohler, auf der Seite liegender Tropfen) enthalten Praxis-Stresstestmodelle für
 Packqualität, Nesting-Geschwindigkeit und Passloch-Platzierung; siehe README im
 jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan

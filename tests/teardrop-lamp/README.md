@@ -3,7 +3,7 @@
 Place your teardrop prototype STL file(s) here, e.g.:
 
 ```bash
-python3 slicer.py tests/teardrop/teardrop.stl --thickness 2 --output-dir out
+python3 slicer.py tests/teardrop-lamp/teardrop-lamp.stl --thickness 2 --output-dir out
 ```
 
 The model is rotationally symmetric about the Z axis but not solid: 84 of the

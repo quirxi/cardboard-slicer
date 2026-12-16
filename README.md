@@ -488,7 +488,7 @@ python3 tests/check_unfold.py tests/t-rex-blocky/t-rex-blocky.stl   # unfold aud
 
 The cone discs must shrink linearly by ~3 mm radius per layer (r=30, h=100, t=10).
 
-`tests/teardrop/` (solid teardrop prototype) and `tests/teardrop-hollow/`
+`tests/teardrop-lamp/` (solid teardrop prototype) and `tests/teardrop-hollow/`
 (hollow droplet lying on its side) hold real-world stress-test models for
 packing quality, nesting speed and registration-hole placement; see the
 README in each directory. `tests/bunny-lowpoly/` is a real 402-face scan
