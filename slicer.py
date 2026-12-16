@@ -2302,6 +2302,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("--unfold: keep every triangle as its own "
                                "facet instead of merging coplanar neighbours "
                                "into larger pieces"))
+    parser.add_argument("--unfold-max-overlap", type=float, default=1.0,
+                        metavar=_("PCT"),
+                        help=_("--unfold: max allowed net self-overlap in "
+                               "percent of the net area; fold edges are "
+                               "converted to extra cuts until the nets "
+                               "stay below it (default: 1.0; 0 disables "
+                               "the extra cuts)"))
     parser.add_argument("--interlock-angle", type=float, default=90.0,
                         metavar=_("DEG"),
                         help=_("Azimuth angle between the two plate families "

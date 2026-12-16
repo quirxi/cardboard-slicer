@@ -189,7 +189,7 @@ def verify_reconstruct(orig, rec_path: Path, max_bow: float,
 def verify(mesh, args) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
-    facets, nets, folds, cuts, face2facet = unfold.unfold_mesh(
+    facets, nets, folds, cuts, face2facet, n_extra = unfold.unfold_mesh(
         mesh, merge=merge)
 
     # --- 1. partition: every face exactly one facet, every facet used
@@ -345,7 +345,8 @@ def verify(mesh, args) -> float:
         # boundary edges are not fold or cut connections
         print(f"NOTE: {len(extra)} boundary edge(s) not fold/cut "
               f"(open mesh?)")
-    print(f"Cuts: {len(cuts)} edges each present on both sides; "
+    print(f"Cuts: {len(cuts)} edges each present on both sides "
+          f"({n_extra} extra cut(s) from overlap resolution); "
           f"{len(extra)} open-mesh boundary edge(s)")
 
     # --- 5b. tabs and edge numbers: both sides of every cut edge carry
