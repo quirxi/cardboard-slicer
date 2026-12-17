@@ -59,6 +59,16 @@ user-invocable: false
 - Code effizient und schnell, möglichst optimiert, ohne Ballast.
 - Bei rechenintensiven Aufgaben immer prüfen, ob Parallelisierung (Threads) die Laufzeit verbessert (z. B. CPU mit 16 Threads ausnutzen).
 
+## Releases und Versionierung
+
+- Release-Notes, Release-Titel und alle publizierten Release-Texte: **Englisch** (gleiche Regel wie f\u00fcr Dokumentation und Programmausgaben).
+- Versionsnummern **langsam und sinnvoll hochz\u00e4hlen** (semantische Versionierung):
+  - Patch (z. B. `v1.8.0` -> `v1.8.1`): kleine Verbesserungen, Bugfixes, Doku-Nachtr\u00e4ge \u2013 kein Minor-Bump daf\u00fcr.
+  - Minor (z. B. `v1.8.x` -> `v1.9.0`): nur f\u00fcr echte, zusammenh\u00e4ngende Feature-Pakete.
+  - Major: brichende \u00c4nderungen (CLI/API/Dateiformate).
+- Die Bezeichnung **`v1.0.0` ist der ersten Version vorbehalten, die vollst\u00e4ndig in der Real durchgetestet und f\u00fcr normale User freigegeben ist** \u2013 nicht der ersten funktionierenden Version. Vor diesem Meilenstein d\u00fcrfen Versionsnummern nicht als \u201eMarketing\u201c hochlaufen.
+- Tags/Releases macht Arno selbst via Web-UI; der Assistent liefert nur Release-Notes-Text und Version-Bump-PR.
+
 ## Arbeitsweise
 
 - Ich reviewe und teste selbst; du übernimmst Recherchier- und Boilerplate-Aufwand.
