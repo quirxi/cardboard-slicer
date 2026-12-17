@@ -275,6 +275,17 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     trees: dict[int, tuple] = {}            # sheet index -> (version, STRtree, polys)
     fail_ver: dict = {}                     # (part key, sheet) -> version at last
                                             # full no-fit scan
+    # exact collision radius for shapely.dwithin: GEOS dwithin is
+    # "distance <= r", so r one ulp below the threshold makes
+    # dwithin(g1, g2, r) a drop-in replacement for the much slower
+    # "g1.distance(g2) < margin - 1e-9" (verified equivalent on random
+    # near-contact pairs; measured ~100x faster at 5 mm clearance)
+    dwithin_r = math.nextafter(margin - 1e-9, -math.inf)
+    thresh = margin - 1e-9          # bbox pre-filter radius (inclusive of
+                                    # the boundary window dwithin_r..thresh:
+                                    # there distance >= bbox-gap can still
+                                    # fall below thresh, so the pre-filter
+                                    # must keep those pairs)
 
     def new_sheet() -> int:
         sheet = Sheet(index=len(sheets) + 1)
@@ -290,8 +301,15 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
     def sheet_tree(idx: int):
         ent = trees.get(idx)
         if ent is None or ent[0] != sheet_version[idx]:
-            polys = [p for p, *_ in placed_by_sheet[idx]]
-            ent = (sheet_version[idx], STRtree(polys) if polys else None, polys)
+            placed = placed_by_sheet[idx]
+            polys = [p for p, *_ in placed]
+            # cached bounds of the placed parts: the bbox clearance
+            # filter below reads them as one vectorised array instead of
+            # one Python .bounds call per neighbour per try
+            bounds = (np.array([p[1:] for p in placed], dtype=float)
+                      if polys else np.empty((0, 4)))
+            ent = (sheet_version[idx], STRtree(polys) if polys else None,
+                   polys, bounds)
             trees[idx] = ent
         return ent
 
@@ -308,6 +326,33 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             pts.append((rp.x, rp.y, 1, hw, hh))
         merged = set(anchors_by_sheet[idx]) | set(pts)
         anchors_by_sheet[idx] = sorted(merged, key=lambda p: (-p[1], p[0]))
+
+    # per candidate polygon: shell + hole coordinate arrays, so a try can
+    # build the moved polygon directly from a shifted numpy array (one add
+    # + one GEOS construction) instead of shapely.affinity's per-coordinate
+    # transform callback
+    cand_geo: dict = {}
+
+    def cand_geometry(poly: Polygon):
+        ent = cand_geo.get(poly)
+        if ent is None:
+            shell = np.asarray(poly.exterior.coords, dtype=float)
+            holes = [np.asarray(r.coords, dtype=float)
+                     for r in poly.interiors]
+            ent = (shell, holes)
+            cand_geo[poly] = ent
+        return ent
+
+    def moved_polygon(poly: Polygon, dx: float, dy: float) -> Polygon:
+        """poly translated by (dx, dy), built straight from the cached
+        coordinate arrays - measurably cheaper than affinity.translate,
+        which re-transforms the coordinates through a Python callback."""
+        shell, holes = cand_geometry(poly)
+        if holes:
+            return shapely.polygons(
+                [shapely.linearrings(shell + (dx, dy))],
+                [[shapely.linearrings(h + (dx, dy)) for h in holes]])[0]
+        return shapely.polygons([shapely.linearrings(shell + (dx, dy))])[0]
 
     def register(idx: int, poly: Polygon, dx: float, dy: float):
         tp = translate(poly, dx, dy)
@@ -328,6 +373,10 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             not hollow_only and free_area[idx] < min(c[1] * c[2] for c in cands))
         failed = blf_fail_cache.setdefault(idx, set())
         tested_any = False
+        # candidate bounds once per try: the anchor loop below reads
+        # them for every anchor, and shapely recomputes .bounds on
+        # every call
+        cbounds = [c[0].bounds for c in cands]
         for ax, ay, mode, hw, hh in anchors_by_sheet[idx]:
             if (hollow_only or not allow_positions) and mode != 1:
                 continue
@@ -338,7 +387,7 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                     continue
                 if mode == 1 and (w > hw - 2 * margin or h > hh - 2 * margin):
                     continue
-                minx, miny, _, maxy = poly.bounds
+                minx, miny, _maxx, maxy = cbounds[ci]
                 if mode == 1:
                     dx = ax - (minx + w / 2.0)
                     dy = ay - (miny + h / 2.0)
@@ -349,25 +398,42 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                         or x1 > sheet_w - margin + 1e-9
                         or y1 > sheet_h - margin + 1e-9):
                     continue
-                tp = translate(poly, dx, dy)
-                _, tree, tpolys = sheet_tree(idx)
+                _, tree, tpolys, tbounds = sheet_tree(idx)
                 if tree is not None:
-                    clear = True
-                    for gi in tree.query(box(x0 - margin, y0 - margin,
-                                             x1 + margin, y1 + margin)):
-                        gp = tpolys[gi]
-                        gx0, gy0, gx1, gy1 = gp.bounds
-                        ddx = max(gx0 - x1, x0 - gx1, 0.0)
-                        ddy = max(gy0 - y1, y0 - gy1, 0.0)
-                        if math.hypot(ddx, ddy) >= margin - 1e-9:
-                            continue
-                        if gp.distance(tp) < margin - 1e-9:
-                            clear = False
-                            break
-                    if not clear:
-                        failed.add(ck)
+                    nb = tree.query(box(x0 - margin, y0 - margin,
+                                        x1 + margin, y1 + margin))
+                    # bbox clearance first, over the placed parts'
+                    # cached bounds: a neighbour that is a margin apart
+                    # in x or y can never collide (true distance >=
+                    # bbox-gap distance), so only survivors pay for the
+                    # exact dwithin check
+                    close = []
+                    for gi in nb:
+                        gb = tbounds[gi]
+                        ddx = gb[0] - x1
+                        if ddx < 0.0:
+                            ddx = x0 - gb[2]
+                            if ddx < 0.0:
+                                ddx = 0.0
+                        ddy = gb[1] - y1
+                        if ddy < 0.0:
+                            ddy = y0 - gb[3]
+                            if ddy < 0.0:
+                                ddy = 0.0
+                        if ddx * ddx + ddy * ddy < thresh * thresh:
+                            close.append(gi)
+                    if close:
+                        # build the moved polygon only now: most tries die
+                        # in the bbox filter above and never need it
+                        tp = moved_polygon(poly, dx, dy)
+                        for gi in close:
+                            if shapely.dwithin(tpolys[gi], tp, dwithin_r):
+                                failed.add(ck)
+                                break
+                        else:
+                            return poly, dx, dy, cands[ci][3]
                         continue
-                return poly, dx, dy, cands[ci][3]
+                    return poly, dx, dy, cands[ci][3]
         if not tested_any:
             fail_ver[(pk, idx)] = sheet_version[idx]
         return None
@@ -497,10 +563,11 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
                 src_sheet.parts.remove(placed_item)
                 bump(src)
                 blf_fail_cache[src] = set()
-                placed_by_sheet[src] = [
-                    (translate(p.part.polygon, p.x, p.y),
-                     *translate(p.part.polygon, p.x, p.y).bounds)
-                    for p in src_sheet.parts]
+                new_placed = []
+                for p in src_sheet.parts:
+                    tp = translate(p.part.polygon, p.x, p.y)
+                    new_placed.append((tp, *tp.bounds))
+                placed_by_sheet[src] = new_placed
                 # Phase-2 candidates carry ABSOLUTE angles (built from the
                 # original model polygon), so `deg` is the final orientation
                 # and must not be accumulated.

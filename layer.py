@@ -606,15 +606,6 @@ def parse_hole_positions(text: str) -> list[tuple[float, float]]:
     return positions
 
 
-def _lead_bits(mask: int) -> int:
-    """Number of consecutive set bits starting at bit 0."""
-    n = 0
-    while mask & 1:
-        n += 1
-        mask >>= 1
-    return n
-
-
 def _is_circular(polygon: Polygon, tol: float = 0.02) -> bool:
     """True when the outer contour is a circle, i.e. the layer is
     rotationally symmetric."""
@@ -673,59 +664,81 @@ def _best_hole_positions(sub: list[Part], rad: float, min_d: float,
     ys = np.arange(miny + rad, maxy - rad + step, step)
     grid_x, grid_y = np.meshgrid(xs, ys)
     xf, yf = grid_x.ravel(), grid_y.ravel()
-    masks = [0] * xf.size
-    bit = 1
-    for e in eros:
+    # which layers' eroded contours contain each grid point, as a bool
+    # matrix (layers x points) instead of one big-int bitmask per point:
+    # the leading-run count of a PAIR then collapses to the integer
+    # identity lead(A & B) == min(lead(A), lead(B)), so the pairwise
+    # search needs no per-pair Python bit loop at all
+    contain = np.zeros((len(eros), xf.size), dtype=bool)
+    for li, e in enumerate(eros):
         if not e.is_empty:
-            for j in np.nonzero(shapely.contains_xy(e, xf, yf))[0]:
-                masks[j] |= bit
-        bit <<= 1
+            contain[li, np.nonzero(shapely.contains_xy(e, xf, yf))[0]] = True
+    lead1 = contain.cumprod(axis=0).sum(axis=0)   # leading layers per point
+    bits = contain.sum(axis=0)                    # layers carried per point
     if forbid:
         ok = np.ones(xf.shape, dtype=bool)
         for fx, fy, fd in forbid:
             ok &= (xf - fx) ** 2 + (yf - fy) ** 2 >= fd * fd
-        for j in np.nonzero(~ok)[0]:
-            masks[j] = 0
+        bad = np.flatnonzero(~ok)
+        contain[:, bad] = False
+        lead1[bad] = 0
+        bits[bad] = 0
     if count == 1:
-        best_j, best_lead, best_d, best_bc = -1, 0, -1.0, -1
-        for j, m in enumerate(masks):
-            if not m:
-                continue
-            lead = _lead_bits(m)
-            d = 0.0
-            if forbid:
-                d = min((xf[j] - fx) ** 2 + (yf[j] - fy) ** 2
-                        for fx, fy, fd in forbid)
-            bc = m.bit_count()
-            if lead > best_lead or (lead == best_lead
-                                    and (d > best_d
-                                         or (d == best_d and bc > best_bc))):
-                best_j, best_lead, best_d, best_bc = j, lead, d, bc
-        if best_j < 0:
+        idx = np.flatnonzero(bits > 0)
+        if idx.size == 0:
             return None, 0
+        d = np.zeros(idx.size)
+        if forbid:
+            d = np.full(idx.size, np.inf)
+            for fx, fy, fd in forbid:
+                d = np.minimum(d, (xf[idx] - fx) ** 2 + (yf[idx] - fy) ** 2)
+        # lexicographic maximum of (lead, d, bit_count), first index on
+        # ties - the same strict-improvement order as the old scan
+        L = lead1[idx].max()
+        sel = lead1[idx] == L
+        D = d[sel].max()
+        sel &= d == D
+        B = bits[idx][sel].max()
+        sel &= bits[idx] == B
+        best_j = int(idx[sel][0])
+        best_lead = int(L)
         pos = (float(xf[best_j]), float(yf[best_j]))
         if forbid:
             pos = _refine_hole_pos(np.array(eros[:best_lead], dtype=object),
                                    pos, forbid, step)
         return [pos], best_lead
-    order = sorted(range(len(masks)), key=lambda j: masks[j].bit_count(),
-                   reverse=True)
+    order = sorted(range(xf.size), key=lambda j: (-bits[j], j))
     best = None  # (leading layers, distance^2, index a, index b)
     for ii, a in enumerate(order):
-        if best is not None and masks[a].bit_count() < best[0]:
+        if best is not None and bits[a] < best[0]:
             break
-        ax, ay = xf[a], yf[a]
-        for b in order[ii + 1:]:
-            if best is not None and masks[b].bit_count() < best[0]:
-                break
-            dx = xf[b] - ax
-            dy = yf[b] - ay
-            d2 = dx * dx + dy * dy
-            if d2 < min_d * min_d:
-                continue
-            lead = _lead_bits(masks[a] & masks[b])
-            if best is None or lead > best[0] or (lead == best[0] and d2 > best[1]):
-                best = (lead, d2, a, b)
+        bs = order[ii + 1:]
+        if best is not None:
+            # the old scan broke at the first b whose bit_count dropped
+            # below the best lead; bit_count is non-increasing along
+            # `order`, so the same truncation applies upfront
+            for k, b in enumerate(bs):
+                if bits[b] < best[0]:
+                    bs = bs[:k]
+                    break
+        if not bs:
+            continue
+        barr = np.array(bs)
+        d2 = (xf[barr] - xf[a]) ** 2 + (yf[barr] - yf[a]) ** 2
+        keep = d2 >= min_d * min_d
+        barr = barr[keep]
+        if barr.size == 0:
+            continue
+        d2 = d2[keep]
+        leadp = np.minimum(lead1[a], lead1[barr])
+        L = int(leadp.max())
+        sel = leadp == L
+        D = d2[sel].max()
+        j = np.flatnonzero(sel & (d2 == D))[0]
+        cand = (L, float(d2[j]), a, int(barr[j]))
+        if best is None or cand[0] > best[0] or (cand[0] == best[0]
+                                                 and cand[1] > best[1]):
+            best = cand
     if best is None:
         return None, 0
     lead, _, a, b = best
