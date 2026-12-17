@@ -558,8 +558,12 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     edge, so the loop always terminates.
     """
     n_extra = 0
+    # conflict lists are cached across iterations: a cut only splits one
+    # net into two, and a rigid split cannot change intra-net overlap
+    # areas - the two children's lists are exact partitions of the old
+    # list, so recomputing every net after every cut would be pure waste
+    conflicts = {id(net): _net_conflicts(net) for net in nets}
     for _ in range(max_iter):
-        conflicts = {id(net): _net_conflicts(net) for net in nets}
 
         def _excess(net: Net) -> float:
             # overlap area above this net's personal budget; every
@@ -636,6 +640,17 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
             del net.polys[fid]
             del net.placement[fid]
         net.facets = [f for f in net.facets if f not in seen]
+        # partition the split net's conflict list instead of recomputing:
+        # pairs inside the moved side belong to the new net, pairs inside
+        # the kept side stay with the net, cross pairs are gone (they now
+        # live in different nets) - the split is a rigid translation, so
+        # the intra-side areas are unchanged
+        conf_old = conf
+        conf_new = [(a, fa, fb) for a, fa, fb in conf_old
+                    if fa in seen and fb in seen]
+        conflicts[id(net)] = [(a, fa, fb) for a, fa, fb in conf_old
+                              if fa not in seen and fb not in seen]
+        conflicts[id(new)] = conf_new
         nets.append(new)
         _rebuild_net_folds(net, facets, folds, vertices)
         _rebuild_net_folds(new, facets, folds, vertices)
