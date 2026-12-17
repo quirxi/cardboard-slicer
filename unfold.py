@@ -924,12 +924,49 @@ def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
     return sheets
 
 
+def net_outline(net: Net) -> Polygon:
+    """Packing footprint of one net: facets plus glue tabs plus any
+    edge number that had to move OUTSIDE its facet (sliver facets with
+    no inward room). Outside labels become part of the footprint so the
+    packer reserves their room and they can never reach a neighbour
+    net's geometry or labels; a thin connector keeps each label fused
+    to its net instead of exploding the convex-hull fallback."""
+    outline = unary_union(
+        [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
+    extras = []
+    for fid, seg, _number, pos, angle, tsize in net.edge_numbers:
+        box = Polygon(_label_box(np.asarray(pos, dtype=float),
+                                 angle, _number, tsize))
+        if net.polys[fid].covers(box):
+            continue
+        mid = (np.asarray(seg[0], dtype=float)
+               + np.asarray(seg[1], dtype=float)) / 2.0
+        link = LineString([tuple(pos), tuple(mid)]).buffer(
+            0.15, cap_style=2)
+        extras.append(box)
+        extras.append(link)
+    if extras:
+        outline = unary_union([outline, *extras]).buffer(0)
+    if outline.geom_type == "MultiPolygon":
+        # tabs can touch their facet only at a point, which unions
+        # into disconnected pieces; grow slightly until they fuse
+        # (the nesting footprint may be a hair conservative, which
+        # only widens the cutting gap)
+        for eps in (0.01, 0.1, 1.0):
+            outline = outline.buffer(eps)
+            if outline.geom_type != "MultiPolygon":
+                break
+        else:  # truly disjoint net: pack its (safe) convex hull
+            outline = outline.convex_hull
+    return outline
+
+
 def layout_nets_nested(nets: list[Net], sheet_w: float, sheet_h: float,
                        margin: float, workers: int = 0,
                        ) -> list[list[tuple[Net, tuple[float, float, float]]]]:
     """Nest the nets with the real nesting engine onto several sheets.
 
-    Each net's outline (facets plus glue tabs) is packed by
+    Each net's outline (see net_outline) is packed by
     slicer.nest/nest_parallel - the same 8-strategy packer the layering
     mode uses - so nets keep a real cutting gap (margin) and spill onto
     more sheets instead of being squeezed together. Nets may be
@@ -938,41 +975,8 @@ def layout_nets_nested(nets: list[Net], sheet_w: float, sheet_h: float,
 
     Returns sheets; each sheet is a list of (net, (dx, dy, rot)).
     """
-    wrappers = []
-    for i, net in enumerate(nets):
-        outline = unary_union(
-            [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
-        # numbers that had to move OUTSIDE their facet (sliver facets
-        # with no inward room) become part of the footprint: the packer
-        # then reserves their room, so they can never reach a neighbour
-        # net's geometry or labels. A thin connector keeps each label
-        # fused to its net instead of exploding the convex-hull fallback.
-        extras = []
-        for fid, seg, _number, pos, angle, tsize in net.edge_numbers:
-            box = Polygon(_label_box(np.asarray(pos, dtype=float),
-                                     angle, _number, tsize))
-            if net.polys[fid].covers(box):
-                continue
-            mid = (np.asarray(seg[0], dtype=float)
-                   + np.asarray(seg[1], dtype=float)) / 2.0
-            link = LineString([tuple(pos), tuple(mid)]).buffer(
-                0.15, cap_style=2)
-            extras.append(box)
-            extras.append(link)
-        if extras:
-            outline = unary_union([outline, *extras]).buffer(0)
-        if outline.geom_type == "MultiPolygon":
-            # tabs can touch their facet only at a point, which unions
-            # into disconnected pieces; grow slightly until they fuse
-            # (the nesting footprint may be a hair conservative, which
-            # only widens the cutting gap)
-            for eps in (0.01, 0.1, 1.0):
-                outline = outline.buffer(eps)
-                if outline.geom_type != "MultiPolygon":
-                    break
-            else:  # truly disjoint net: pack its (safe) convex hull
-                outline = outline.convex_hull
-        wrappers.append(slicer.Part(0, 0.0, outline, tag=f"N{i:03d}"))
+    wrappers = [slicer.Part(0, 0.0, net_outline(net), tag=f"N{i:03d}")
+                for i, net in enumerate(nets)]
     if workers > 1:
         packed = slicer.nest_parallel(wrappers, sheet_w, sheet_h, margin,
                                       workers)
