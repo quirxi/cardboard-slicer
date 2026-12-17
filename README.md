@@ -567,12 +567,17 @@ when no facet offers room.
 Realistic material beyond the synthetic meshes: `tests/met-*` holds
 three photogrammetry scans published by The Metropolitan Museum of Art
 under CC0 (a Sasanian elephant chessman, a voussoir, Carpeaux's Ugolino
-statue; 100 000 faces each, with the usual scan artifacts). The
-watertight elephant runs through the whole pipeline
-(`--reduce-to 400 --unfold`, then `--reconstruct`); the two
-non-watertight scans are refused with a clean message, because unfold
-needs a manifold mesh - repair such scans first (e.g. Blender's
-3D-Print Toolbox or "Make Manifold") before unfolding them.
+statue; 100 000 faces each, with the usual scan artifacts), and
+`tests/pteranodon/`, `tests/deer-skull/` and `tests/diodon/` hold three
+Smithsonian Open Access scans under CC0 (a pterosaur limb bone, a
+mammal skull, a porcupinefish; 100 000+ faces). The watertight elephant
+and the pteranodon and deer-skull scans run through the whole pipeline
+(`--reduce-to 400 --unfold`, then `--reconstruct`); the voussoir,
+Ugolino and porcupinefish scans are refused with a clean message,
+because unfold needs a manifold mesh (holes and non-manifold edges
+appear in photogrammetry and CT scans alike) - repair such scans first
+(e.g. Blender's 3D-Print Toolbox or "Make Manifold") before unfolding
+them.
 
 <a id="verify-by-folding-back"></a>
 ### Verify by folding back
@@ -642,9 +647,12 @@ README in each directory. `tests/bunny-lowpoly/` is a real 402-face scan
 of a bunny for the unfold mode, and `tests/t-rex/` is a real scanned
 low-poly T-Rex (50 000 triangles) as a heavy unfold benchmark.
 `tests/met-*` are three 100 000-face photogrammetry scans of The
-Metropolitan Museum of Art (CC0) with realistic scan artifacts;
-`python3 tests/check_realistic.py` runs the full reduce/unfold/
-reconstruct pipeline on them (locally - needs fast-simplification).
+Metropolitan Museum of Art (CC0) with realistic scan artifacts, and
+`tests/pteranodon/`, `tests/deer-skull/`, `tests/diodon/` are
+Smithsonian Open Access scans (CC0) of a pterosaur bone, a mammal
+skull and a fish. `python3 tests/check_realistic.py` runs the full
+reduce/unfold/reconstruct pipeline over all of them, including the
+expected clean refusals (locally - needs fast-simplification).
 `python3 tests/make_test_models.py` generates the synthetic models
 including `tests/t-rex-blocky/`, a blocky 364-face T-Rex that stays
 fast enough for day-to-day unfold checks.
