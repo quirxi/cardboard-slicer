@@ -229,6 +229,8 @@ reconstructing](#verify-by-reconstructing)).
 | `--unfold` | Unfold mode: fold a low-poly mesh into a papercraft net with mountain/valley fold lines, glue tabs and numbered edges instead of slicing it into layers (see [Unfold mode](#unfold-mode-papercraft-nets)); not combinable with `--interlock` | off |
 | `--unfold-no-merge` | `--unfold`: keep every triangle as its own facet instead of merging coplanar neighbours into larger pieces (exact reconstruction, many more fold lines) | off |
 | `--unfold-no-nest` | `--unfold`: place the nets with the simple left-to-right shelf layout instead of the real nesting (debugging aid) | off |
+| `--unfold-net-labels` | `--unfold`: print the net name (NET 01, NET 02, ...) inside every net; `inside` mirrors the text so it reads correctly when the folded model is viewed from the inside | outside |
+| `--unfold-orient-marks` | `--unfold`: add an orientation mark (triangle plus the OUTSIDE word) to every net so the printed side is known to face outwards; `inside` mirrors the mark | outside |
 | `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
 | `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); standalone, or before `--unfold` to cut the nets from the low-poly model; not combinable with `--interlock` or `--reconstruct` | – |
 | `--reduce-to N` | Same as `--reduce-faces`, but with an absolute target: reduce the mesh to at most N faces (e.g. 300 for a papercraft budget) and write `INPUT-<n>f.stl`; not combinable with `--reduce-faces` | – |
@@ -530,7 +532,10 @@ The SVG groups the output by operation – `cuts`, `tabs`,
 `fold-mountain`, `fold-valley` and `numbers` – so the laser software
 can assign different powers (cut through / score the folds). In DXF the
 same split appears as the layers `UNFOLD_CUT`, `UNFOLD_TAB`,
-`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` and `UNFOLD_TEXT`.
+`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` and `UNFOLD_TEXT`. Caveat for the
+`inside` modes: mirrored DXF text uses a negative TEXT width factor,
+which AutoCAD/ODA viewers honour but not every lightweight viewer
+does – check your tool or fall back to `outside`.
 
 Low-poly means watertight meshes with a few hundred to a few thousand
 faces: the parts are cut, the folds are scored and the numbered edges
@@ -548,6 +553,16 @@ back to the simple left-to-right shelf layout (debugging aid). For
 papercraft, aim for 200-500 faces and reduce first with
 `--reduce-faces` (see above) - strongly curved scans unfold much more
 cleanly at that resolution.
+
+Every net carries its name (`NET 01`, ...) plus an orientation mark
+(triangle and the word OUTSIDE) inside its largest facet, so the nets
+stay identifiable on the sheet and the printed side is unambiguous
+after folding. Both are configurable independently with
+`--unfold-net-labels` / `--unfold-orient-marks` (`outside` = readable
+on the sheet, `inside` = mirrored so it reads correctly when the folded
+model is viewed from the inside - keeps the outside clean,
+`none` = off). The tag never crosses a cut or fold line and is skipped
+when no facet offers room.
 
 <a id="verify-by-folding-back"></a>
 ### Verify by folding back
