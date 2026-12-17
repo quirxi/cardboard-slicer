@@ -833,3 +833,27 @@ msgstr "--reduce-to: Reduziert das Mesh auf höchstens N Faces (absolute Zahl st
 
 msgid "N"
 msgstr "N"
+
+msgid "--unfold: add an orientation mark (triangle plus the OUTSIDE word) to every net so the printed side is known to face outwards; inside mirrors the mark so it reads correctly when the folded model is viewed from the inside (default: outside)"
+msgstr "--unfold: fügt jedem Netz eine Orientierungsmarke hinzu (Dreieck plus das Wort AUSSEN), damit die bedruckte Seite nach außen zeigt; inside spiegelt die Marke, damit sie lesbar ist, wenn das gefaltete Modell von innen betrachtet wird (Standard: outside)"
+
+msgid "--unfold: print the net name (NET 01, NET 02, ...) inside every net; inside mirrors the text so it reads correctly when the folded model is viewed from the inside (default: outside)"
+msgstr "--unfold: druckt den Netznamen (NET 01, NET 02, ...) in jedes Netz; inside spiegelt den Text, damit er lesbar ist, wenn das gefaltete Modell von innen betrachtet wird (Standard: outside)"
+
+msgid "Assembly: cut all plates, keep the A plates in place, then slide each B plate into the A plates lowered by about half the crossing overlap (along the crossing line – vertical at right angles) and lift it back to its final position – the staggered half-slots fill every crossing without glue. If a plate is blocked from one side, slide it in from the other."
+msgstr "Montage: Alle Platten schneiden, die A-Platten liegen lassen, dann jede B-Platte in die A-Platten einschieben, um etwa die Hälfte der Kreuzungsüberlappung abgesenkt (entlang der Kreuzungslinie – rechtwinklig vertikal), und wieder auf ihre Endposition anheben – die versetzten Halbnuten füllen jede Kreuzung ohne Kleben. Wenn eine Platte von einer Seite blockiert ist, von der anderen Seite einschieben."
+
+msgid "INSIDE"
+msgstr "INNEN"
+
+msgid "No reconstruction metadata found in {d} – the sheets were not written by the interlock mode."
+msgstr "Keine Rekonstruktions-Metadaten in {d} gefunden – die Bögen wurden nicht vom Interlock-Modus geschrieben."
+
+msgid "Note: the crossing slots leave small gaps where the plates intersect – the reconstructed volume is slightly smaller than the original."
+msgstr "Hinweis: Die Kreuzungsnuten lassen kleine Lücken, wo sich die Platten schneiden – das rekonstruierte Volumen ist etwas kleiner als das Original."
+
+msgid "Note: the staggered half-slots fill the crossings – only thin clearance and kerf gaps remain where the plates meet."
+msgstr "Hinweis: Die versetzten Halbnuten füllen die Kreuzungen – an den Berührpunkten bleiben nur dünne Spiel- und Kerf-Lücken."
+
+msgid "OUTSIDE"
+msgstr "AUSSEN"
