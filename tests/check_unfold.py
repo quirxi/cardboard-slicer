@@ -30,7 +30,11 @@ pipeline in-process and audits the geometry:
    0.5 % of the net area a warning is printed (closed, strongly curved
    surfaces such as tubes cannot flatten without overlap; avoiding
    that with additional cuts is future work).
-7. Reconstruct round trip: the CLI run's unfold-meta.json is folded
+7. Cross-net layout: the nets are nested exactly like the CLI does and
+   the placed footprints (facets + glue tabs + outside edge numbers)
+   must never overlap each other on a sheet - the sheets must be
+   cuttable as-is.
+8. Reconstruct round trip: the CLI run's unfold-meta.json is folded
    back with the real `--reconstruct` command and the resulting model
    is compared against the input (volume, surface area, sampled
    surface distance). Models without merged-facet bow must match
@@ -58,6 +62,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
+import shapely.affinity
+import shapely.strtree
 
 import slicer
 import unfold
@@ -421,6 +427,31 @@ def verify(mesh, args) -> float:
         if net.overlap > 0.005 * max(area, 1e-12):
             print(f"WARNING: net self-overlap {net.overlap:.1f} mm^2 = "
                   f"{100 * net.overlap / area:.1f} % of the net area")
+
+    # --- 7. cross-net layout: nest the nets exactly like the CLI does
+    # and require the placed footprints (facets + tabs + outside labels)
+    # to never overlap each other - the sheets must be cuttable as-is
+    sheets = unfold.layout_nets_nested(nets, args.sheet_width,
+                                       args.sheet_height, args.margin)
+    placed = []
+    for sheet in sheets:
+        for net, (dx, dy, rot) in sheet:
+            poly = unfold.slicer.rotate_poly(unfold.net_outline(net), rot)
+            placed.append(shapely.affinity.translate(poly, dx, dy))
+    cross = 0
+    tree = shapely.strtree.STRtree(placed)
+    for i, a in enumerate(placed):
+        for j in tree.query(a):
+            if j <= i:
+                continue
+            if a.intersection(placed[j]).area > 1e-6:
+                cross += 1
+    if cross:
+        fail(f"{cross} cross-net footprint overlap(s) on the sheets")
+    n_nets = len(placed)
+    print(f"Layout: {n_nets} net(s) on {len(sheets)} sheet(s) "
+          f"({args.sheet_width:.0f} x {args.sheet_height:.0f} mm, "
+          f"margin {args.margin:.0f} mm), no cross-net overlaps")
     return max_bow
 
 
