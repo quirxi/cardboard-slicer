@@ -589,6 +589,17 @@ von innen betrachtet wird – die Außenseite bleibt sauber,
 `none` = aus). Die Marke überquert nie eine Schnitt- oder Falzlinie
 und entfällt, wenn keine Facette Platz bietet.
 
+Realistisches Material jenseits der synthetischen Meshes: `tests/met-*`
+enthält drei Photogrammetrie-Scans, die The Metropolitan Museum of Art
+unter CC0 veröffentlicht hat (ein sasanidisches Elefanten-Schachfiguren-
+Teil, ein Bogenstein, Carpeaux' Ugolino-Statue; je 100 000 Faces, mit
+den üblichen Scan-Artefakten). Der wasserdichte Elefant läuft durch die
+komplette Pipeline (`--reduce-to 400 --unfold`, dann `--reconstruct`);
+die beiden nicht-wasserdichten Scans werden mit einer sauberen Meldung
+abgelehnt, denn das Entfalten braucht ein mannigfaltiges Mesh – solche
+Scans vorher reparieren (z. B. mit der Blender-3D-Print-Toolbox oder
+„Make Manifold"), bevor sie entfaltet werden.
+
 <a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
 
@@ -657,6 +668,11 @@ Packqualität, Nesting-Geschwindigkeit und Passloch-Platzierung; siehe README im
 jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan
 eines Hasen für den Unfold-Modus, und `tests/t-rex/` ist ein echter gescannter
 Low-Poly-T-Rex (50 000 Dreiecke) als schweres Unfold-Benchmark.
+`tests/met-*` sind drei 100 000-Faces-Photogrammetrie-Scans des
+Metropolitan Museum of Art (CC0) mit realistischen Scan-Artefakten;
+`python3 tests/check_realistic.py` fährt die komplette
+Reduce/Unfold/Reconstruct-Pipeline darüber (lokal – braucht
+fast-simplification).
 `python3 tests/make_test_models.py` generiert die synthetischen Modelle,
 darunter `tests/t-rex-blocky/`, ein kastiger 364-Faces-T-Rex, der für
 tägliche Unfold-Prüfungen schnell genug bleibt.

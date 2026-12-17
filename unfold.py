@@ -135,8 +135,19 @@ def _boundary_loops(edge_pairs) -> list[np.ndarray]:
 def _polygon_from_loops(polys: list[Polygon]) -> Polygon | None:
     """Combine boundary rings of one facet into a polygon with holes:
     each ring becomes either a shell or a hole of a shell containing it."""
-    polys = [p if p.is_valid else p.buffer(0) for p in polys]
-    polys = [p for p in polys if not p.is_empty]
+    flat: list[Polygon] = []
+    for p in polys:
+        if not p.is_valid:
+            # a bowtie ring splits into parts - buffer(0) is the classic
+            # repair, but it may return a MultiPolygon
+            p = p.buffer(0)
+        if p.is_empty:
+            continue
+        if p.geom_type == "MultiPolygon":
+            flat.extend(p.geoms)
+        elif p.geom_type == "Polygon":
+            flat.append(p)
+    polys = flat
     if not polys:
         return None
     order = sorted(range(len(polys)), key=lambda i: polys[i].area,
@@ -212,8 +223,13 @@ def build_facets(mesh: trimesh.Trimesh, merge: bool = True):
             loop_polys.append(Polygon(np.stack([rel @ u, rel @ v], axis=-1)))
         poly = _polygon_from_loops(loop_polys)
         if poly is None or poly.is_empty:
+            # typical for photogrammetry scans: holes, non-manifold
+            # edges or a self-intersecting facet projection
             raise SystemExit(
-                f"facet {fid}: boundary loops could not be polygonized")
+                f"facet {fid}: boundary loops could not be polygonized "
+                "(self-intersecting facet projection - the mesh likely "
+                "has holes or non-manifold edges; repair the mesh first, "
+                "e.g. with Blender's 3D-Print toolbox)")
         facets.append(Facet(fid=fid, normal=normal, origin=origin, u=u, v=v,
                             loops=loops, poly=poly, area=poly.area))
     return facets, face2facet
