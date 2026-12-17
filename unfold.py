@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import trimesh
 from shapely.affinity import affine_transform as _affine
+from shapely.geometry.base import BaseGeometry
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -171,7 +172,7 @@ def _polygon_from_loops(polys: list[Polygon]) -> Polygon | None:
     # A facet whose boundary splits into several disjoint outer rings is
     # rare but possible (wrap-around geometry); keep it as its union so
     # no face gets lost.
-    return unary_union(parts)
+    return _union_all(parts)
 
 
 def build_facets(mesh: trimesh.Trimesh, merge: bool = True):
@@ -1113,6 +1114,27 @@ def layout_nets(nets: list[Net], sheet_w: float, sheet_h: float,
     return sheets
 
 
+def _union_all(geoms: list) -> BaseGeometry:
+    """Unary union with a robust retry for nearly-degenerate inputs.
+
+    Scanned meshes can project facets whose slivers are thinner than
+    GEOS's overlay precision; the cascaded union then aborts with
+    "TopologyException: Ring edge missing". Snapping the overlay to a
+    fine 1e-9 grid makes it robust, and a sub-nanometre shift is far
+    below any laser kerf, so the retry is paid only when the plain
+    union actually throws.
+    """
+    try:
+        return unary_union(geoms)
+    except shapely.errors.GEOSException:
+        try:
+            return shapely.union_all(geoms, grid_size=1e-9)
+        except TypeError:
+            # GEOS without overlay-precision support: a hair-thin
+            # buffer makes the same union robust as well
+            return unary_union([g.buffer(1e-9) for g in geoms])
+
+
 def net_outline(net: Net) -> Polygon:
     """Packing footprint of one net: facets plus glue tabs plus any
     edge number that had to move OUTSIDE its facet (sliver facets with
@@ -1120,7 +1142,7 @@ def net_outline(net: Net) -> Polygon:
     packer reserves their room and they can never reach a neighbour
     net's geometry or labels; a thin connector keeps each label fused
     to its net instead of exploding the convex-hull fallback."""
-    outline = unary_union(
+    outline = _union_all(
         [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
     extras = []
     for fid, seg, _number, pos, angle, tsize in net.edge_numbers:
@@ -1135,7 +1157,7 @@ def net_outline(net: Net) -> Polygon:
         extras.append(box)
         extras.append(link)
     if extras:
-        outline = unary_union([outline, *extras]).buffer(0)
+        outline = _union_all([outline, *extras]).buffer(0)
     if outline.geom_type == "MultiPolygon":
         # tabs can touch their facet only at a point, which unions
         # into disconnected pieces; grow slightly until they fuse
