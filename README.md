@@ -564,6 +564,8 @@ model is viewed from the inside - keeps the outside clean,
 `none` = off). The tag never crosses a cut or fold line and is skipped
 when no facet offers room.
 
+![Net tag with orientation mark](docs/images/unfold-tag.png)
+
 Realistic material beyond the synthetic meshes: `tests/met-*` holds
 three photogrammetry scans published by The Metropolitan Museum of Art
 under CC0 (a Sasanian elephant chessman, a voussoir, Carpeaux's Ugolino
