@@ -53,6 +53,8 @@ user-invocable: false
 - Während der Entwicklung **immer gleichzeitig Unit-Tests** schreiben, die die einzelnen Programmteile automatisch testen.
 - Framework je Sprache: JUnit (Java), Boost.Test oder CppUnit (C++), pytest bzw. unittest (Python) etc.
 - Neue Features ohne mindestens einen Testfall nicht als fertig betrachten.
+- **Erst aufräumen, dann messen**: vor Laufzeit- und Verifikationsmessungen prüfen, dass keine verwaisten Hintergrundprozesse mehr laufen (z. B. alte Testläufe per `ps`kontrolle) – sie verfälschen Messwerte und Log-Ausgaben.
+- Langläufer immer im Hintergrund via `setsid` starten und **jeder Messung einen eindeutigen Log-Dateinamen** geben, damit sich alte und neue Läufe nicht gegenseitig überschreiben.
 
 ## Performance
 
