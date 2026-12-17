@@ -303,6 +303,16 @@ class Net:
     # angle in degrees) - the same number marks both sides of every cut
     # edge (Pepakura style); the label is rotated parallel to its edge
     edge_numbers: list = field(default_factory=list)
+    # display name of the net ("NET 01", "NET 02", ...), assigned by
+    # add_net_tags(); always set (also exported to unfold-meta.json)
+    name: str = ""
+    # orientation/label tag placed inside the net: (x, y, size, name_text,
+    # side_msgid, name_inside, mark_inside) with (x, y) the tag centre in
+    # the net frame, name_text the net name to print ("" = off), side_msgid
+    # the gettext msgid of the orientation side word ("" = off) and the two
+    # inside flags requesting MIRRORED rendering (engraved on the inside of
+    # the folded model); None = no fitting spot was found (graceful skip)
+    tag: tuple | None = None
 
     def transform(self, fid: int, pts) -> np.ndarray:
         """Map local 2D points of facet fid into the net frame."""
@@ -894,6 +904,137 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 (fid, seg_t, number, text_pos, angle, used))
 
 
+# tag block layout (fractions of the tag font size, consistent with
+# _label_box's 0.7*size per character):
+_TAG_CHAR_W = 0.7       # text advance width per character
+_TAG_GAP = 0.5          # gap between name / triangle / side word
+_TAG_TRI_W = 1.2        # triangle base width
+_TAG_TRI_H = 1.0        # triangle height (apex up, +y)
+_TAG_PADS = (1.0, 2.0, 3.0, 5.0)   # inset candidate pads, in mm
+
+
+def _tag_metrics(name_text: str, side_word: str,
+                 size: float) -> tuple[float, float, float, float, float]:
+    """Widths and centres of the tag block elements.
+
+    The block is laid out left to right as [name] [triangle] [side word]
+    and centred on its anchor. Returns (total_w, half_h, name_cx, tri_cx,
+    word_cx) - the x offsets of the element centres relative to the tag
+    anchor (half_h covers triangle and text height)."""
+    name_w = _TAG_CHAR_W * size * len(name_text)
+    tri_w = _TAG_TRI_W * size
+    word_w = _TAG_CHAR_W * size * len(side_word)
+    gap = _TAG_GAP * size
+    if side_word:
+        # [name] gap [triangle] gap [word]; with the name off the
+        # triangle+word pair keeps one gap between them
+        total_w = (name_w + gap + tri_w + gap + word_w if name_text
+                   else tri_w + gap + word_w)
+    else:
+        total_w = name_w
+    half_h = 0.75 * size
+    name_cx = -total_w / 2.0 + name_w / 2.0 if name_text else 0.0
+    tri_cx = 0.0
+    word_cx = 0.0
+    if side_word:
+        if name_text:
+            left = name_w + _TAG_GAP * size
+        else:
+            left = 0.0
+        tri_cx = -total_w / 2.0 + left + tri_w / 2.0
+        word_cx = tri_cx + tri_w / 2.0 + _TAG_GAP * size + word_w / 2.0
+    return total_w, half_h, name_cx, tri_cx, word_cx
+
+
+def _find_tag_spot(net: Net, size: float, name_text: str,
+                   side_word: str, placed: list) -> tuple | None:
+    """Find a spot for the tag block inside the net's largest facet.
+
+    The tag must sit fully inside one facet (so it never crosses a cut
+    or fold line - same hard constraint as the edge numbers) and must
+    not overlap an already placed number box. Candidate points are
+    probed at increasing inset distances from the facet boundary. The
+    placed list holds the net's edge-number boxes so the tag keeps
+    clear of them (and vice versa: callers append the tag box here so
+    numbers also avoid the tag).
+
+    Returns (x, y) of the tag centre, or None when nothing fits."""
+    total_w, half_h, _ncx, _tcx, _wcx = _tag_metrics(
+        name_text, side_word, size)
+    # half extents of the axis-aligned probe box (tag is horizontal)
+    hx, hy = total_w / 2.0, half_h
+
+    def tag_box(cx: float, cy: float) -> np.ndarray:
+        return np.array([[cx - hx, cy - hy], [cx + hx, cy - hy],
+                         [cx + hx, cy + hy], [cx - hx, cy + hy]])
+
+    fid = max(net.polys, key=lambda f: net.polys[f].area)
+    poly = net.polys[fid]
+    inside = shapely.prepared.prep(poly)
+    for pad in _TAG_PADS:
+        smaller = poly.buffer(-pad)
+        if smaller.is_empty:
+            continue
+        p = smaller.representative_point()
+        box = tag_box(p.x, p.y)
+        if not inside.contains(Polygon(box)):
+            continue
+        if any(_boxes_overlap(box, other) for other in placed):
+            continue
+        return (p.x, p.y)
+    return None
+
+
+def add_net_tags(nets: list[Net], net_labels_mode: str,
+                 orient_marks_mode: str) -> None:
+    """Name the nets and place a label/orientation tag inside each net.
+
+    net_labels_mode and orient_marks_mode select what is printed:
+    "outside" prints it readable on the sheet (the outside of the
+    folded model), "inside" MIRRORS it so it reads correctly when the
+    folded model is viewed from the inside (the engraving lands on the
+    inner faces - keeps the outside clean), "none" skips the element.
+
+    Every net always gets its name ("NET 01", ...) for the metadata;
+    the tag itself is only placed when at least one element is on, and
+    gracefully skipped when no facet offers a fitting spot."""
+    for i, net in enumerate(nets):
+        net.name = f"NET {i + 1:02d}"
+    if net_labels_mode == "none" and orient_marks_mode == "none":
+        return
+    size = _STYLES["number"]["size"]
+    for net in nets:
+        name_text = net.name if net_labels_mode != "none" else ""
+        side_msgid = "INSIDE" if orient_marks_mode == "inside" else "OUTSIDE"
+        side_word = _(side_msgid) if orient_marks_mode != "none" else ""
+        # the tag must also avoid the already placed edge numbers, and
+        # the numbers were placed without knowing about tags - so the
+        # tag has to move, not them (it is one block per net, they are
+        # many small labels)
+        placed = [_label_box(np.asarray(pos), angle, number, tsize)
+                  for _fid, _seg, number, pos, angle, tsize
+                  in net.edge_numbers]
+        # adaptive font size (same idea as _place_label): try the full
+        # size first, then shrink - a small tag beats no tag
+        for shrink in (1.0, 0.7, 0.5):
+            s = size * shrink
+            spot = _find_tag_spot(net, s, name_text, side_word, placed)
+            if spot is not None:
+                break
+        if spot is None:
+            continue
+        net.tag = (spot[0], spot[1], s, name_text, side_msgid,
+                   net_labels_mode == "inside",
+                   orient_marks_mode == "inside")
+        # keep any future placement passes clear of this block
+        total_w, half_h, _ncx, _tcx, _wcx = _tag_metrics(
+            name_text, side_word, s)
+        cx, cy = spot
+        hx, hy = total_w / 2.0, half_h
+        placed.append(np.array([[cx - hx, cy - hy], [cx + hx, cy - hy],
+                                [cx + hx, cy + hy], [cx - hx, cy + hy]]))
+
+
 # ---------------------------------------------------------------------------
 # sheet export (plain SVG; nesting, tabs and labels come later)
 # ---------------------------------------------------------------------------
@@ -1031,14 +1172,81 @@ _STYLES = {
     "mountain": dict(stroke="#cc0000", width=0.1, dash="6,1.2,1,1.2"),
     "valley":  dict(stroke="#0066cc", width=0.1, dash="2,1.2"),
     "number":  dict(fill="#555555", size=2.5),
+    "tag":     dict(fill="#333333"),
 }
+
+
+def _tag_svg(net: Net, dx: float, dy: float, rot: float,
+             sheet_h: float) -> list[str]:
+    """Render one net's name/orientation tag as SVG elements.
+
+    The tag is horizontal in the net frame and centred on net.tag[:2].
+    "inside" elements are mirrored around their own vertical axis
+    (scale(-1 1) after the translation) so they read correctly once the
+    net is folded and viewed from the inside of the model."""
+    tx, ty, size, name_text, side_msgid = net.tag[:5]
+    name_inside, mark_inside = net.tag[5], net.tag[6]
+    side_word = _(side_msgid) if side_msgid else ""
+    # (the block width only matters for placement, not for rendering)
+    _tw, _hh, name_cx, tri_cx, word_cx = _tag_metrics(
+        name_text, side_word, size)
+    rot_t = -rot if rot else 0.0
+    txr, tyr = _xform_rot(tx, ty, rot)
+    cx = txr + dx
+    cy = sheet_h - (tyr + dy)
+    fill = _STYLES["tag"]["fill"]
+    fs = f'font-size="{size:.2f}"'
+    items = []
+    if name_text:
+        ncx = -name_cx if name_inside else name_cx
+        nxr, nyr = _xform_rot(tx + ncx, ty, rot)
+        x, y = nxr + dx, sheet_h - (nyr + dy)
+        if name_inside:
+            # mirror the glyphs around the text's own vertical axis
+            items.append(
+                f'<text transform="translate({x:.3f} {y:.3f}) '
+                f'rotate({rot_t:.1f}) scale(-1 1)" {fs} '
+                f'fill="{fill}" text-anchor="middle" '
+                f'dominant-baseline="middle">{name_text}</text>')
+        else:
+            items.append(
+                f'<text x="{x:.3f}" y="{y:.3f}" '
+                f'transform="rotate({rot_t:.1f} {x:.3f} {y:.3f})" '
+                f'{fs} fill="{fill}" text-anchor="middle" '
+                f'dominant-baseline="middle">{name_text}</text>')
+    if side_word:
+        # triangle: apex up, centred on its element centre
+        tcx = -tri_cx if mark_inside else tri_cx
+        w = _TAG_TRI_W * size / 2.0
+        h = _TAG_TRI_H * size / 2.0
+        pts = [(tx + tcx, ty + h), (tx + tcx - w, ty - h),
+               (tx + tcx + w, ty - h)]
+        items.append(
+            f'<polygon points="{_svg_pts(pts, dx, dy, sheet_h, rot)}" '
+            f'fill="{fill}"/>')
+        wcx = -word_cx if mark_inside else word_cx
+        wxr, wyr = _xform_rot(tx + wcx, ty, rot)
+        x, y = wxr + dx, sheet_h - (wyr + dy)
+        if mark_inside:
+            items.append(
+                f'<text transform="translate({x:.3f} {y:.3f}) '
+                f'rotate({rot_t:.1f}) scale(-1 1)" {fs} '
+                f'fill="{fill}" text-anchor="middle" '
+                f'dominant-baseline="middle">{side_word}</text>')
+        else:
+            items.append(
+                f'<text x="{x:.3f}" y="{y:.3f}" '
+                f'transform="rotate({rot_t:.1f} {x:.3f} {y:.3f})" '
+                f'{fs} fill="{fill}" text-anchor="middle" '
+                f'dominant-baseline="middle">{side_word}</text>')
+    return items
 
 
 def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     """Write one sheet as grouped SVG: cuts (black), tabs (grey),
-    mountain folds (red dash-dot), valley folds (blue dashed) and the
-    glue edge numbers."""
-    cuts, tabs, mtn, val, nums = [], [], [], [], []
+    mountain folds (red dash-dot), valley folds (blue dashed), the
+    glue edge numbers and the net name/orientation tags."""
+    cuts, tabs, mtn, val, nums, tags = [], [], [], [], [], []
     for net, (dx, dy, rot) in sheet_nets:
         for poly in net.polys.values():
             for ring in [poly.exterior, *poly.interiors]:
@@ -1075,6 +1283,8 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
                 f'dominant-baseline="middle">{number}</text>')
+        if net.tag is not None:
+            tags.extend(_tag_svg(net, dx, dy, rot, sheet_h))
 
     def group(gid: str, items: list) -> str:
         if not items:
@@ -1091,8 +1301,57 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
            + group("fold-mountain", mtn)
            + group("fold-valley", val)
            + group("numbers", nums)
+           + group("net-tags", tags)
            + '  </g>\n</svg>\n')
     path.write_text(svg, encoding="utf-8")
+
+
+def _tag_dxf(msp, ezdxf, net: Net, dx: float, dy: float,
+             rot: float) -> None:
+    """Render one net's name/orientation tag as DXF entities.
+
+    Mirrored ("inside") text uses the TEXT width factor -1.0 (DXF
+    group code 41, exposed by ezdxf as dxf.width) - AutoCAD/ODA
+    viewers render it mirrored; not every lightweight DXF viewer does
+    (documented caveat in the README). The triangle is a closed
+    LWPolyline whose vertices are pre-mirrored, so it needs no special
+    entity attribute."""
+    tx, ty, size, name_text, side_msgid = net.tag[:5]
+    name_inside, mark_inside = net.tag[5], net.tag[6]
+    side_word = _(side_msgid) if side_msgid else ""
+    _tw, _hh, name_cx, tri_cx, word_cx = _tag_metrics(
+        name_text, side_word, size)
+    rotation = round(rot, 1)
+
+    def put_text(text: str, cx_off: float, mirrored: bool) -> None:
+        xr, yr = _xform_rot(tx + cx_off, ty, rot)
+        attribs = {"layer": "UNFOLD_TEXT", "height": round(size, 3),
+                   "rotation": rotation}
+        text_entity = msp.add_text(text, dxfattribs=attribs)
+        if mirrored:
+            # negative TEXT width factor (group code 41) mirrors the
+            # glyphs; ezdxf's protected setter clamps it to positive,
+            # hence unprotected_set
+            text_entity.dxf.unprotected_set("width", -1.0)
+        text_entity.set_placement(
+            (round(xr + dx, 3), round(yr + dy, 3)),
+            align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+
+    if name_text:
+        put_text(name_text, -name_cx if name_inside else name_cx,
+                 name_inside)
+    if side_word:
+        tcx = -tri_cx if mark_inside else tri_cx
+        w = _TAG_TRI_W * size / 2.0
+        h = _TAG_TRI_H * size / 2.0
+        pts = []
+        for ox, oy in ((0.0, h), (-w, -h), (w, -h)):
+            xr, yr = _xform_rot(tx + tcx + ox, ty + oy, rot)
+            pts.append((round(xr + dx, 3), round(yr + dy, 3)))
+        msp.add_lwpolyline(pts, dxfattribs={"layer": "UNFOLD_TEXT",
+                                            "closed": True})
+        put_text(side_word, -word_cx if mark_inside else word_cx,
+                 mark_inside)
 
 
 def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
@@ -1100,7 +1359,8 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
 
     Layers: UNFOLD_CUT (black), UNFOLD_TAB (grey), UNFOLD_FOLD_MTN
     (red dash-dot equivalent: linetype DASHDOT), UNFOLD_FOLD_VAL (blue,
-    DASHED) and UNFOLD_TEXT for the glue edge numbers."""
+    DASHED) and UNFOLD_TEXT for the glue edge numbers, the net names
+    and the orientation marks."""
     ezdxf = slicer._import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
@@ -1147,6 +1407,8 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                             "rotation": round(angle + rot, 1)},
             ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+        if net.tag is not None:
+            _tag_dxf(msp, ezdxf, net, dx, dy, rot)
     doc.saveas(path)
 
 
@@ -1237,6 +1499,16 @@ def _write_meta(path, mesh: trimesh.Trimesh, facets, nets, folds,
             })
         nets_json.append({
             "root": int(net.facets[0]),
+            # net name + tag info (additive since meta v3; a GUI can
+            # read them without bumping the meta version)
+            "name": net.name,
+            "tag": ({"x": round(net.tag[0], 3), "y": round(net.tag[1], 3),
+                     "size": round(net.tag[2], 3),
+                     "name": net.tag[3],
+                     "side": net.tag[4] or None,
+                     "name_inside": net.tag[5],
+                     "mark_inside": net.tag[6]}
+                    if net.tag is not None else None),
             "root_frame": {
                 "normal": [float(c) for c in root.normal],
                 "origin": [float(c) for c in root.origin],
@@ -1542,6 +1814,10 @@ def run(args) -> None:
     facets, nets, folds, cuts, face2facet, n_extra = unfold_mesh(
         mesh, merge=not args.unfold_no_merge,
         max_overlap=args.unfold_max_overlap / 100.0)
+    # net names + label/orientation tags (user selectable via
+    # --unfold-net-labels / --unfold-orient-marks); placement reuses the
+    # edge-number collision logic and skips gracefully when nothing fits
+    add_net_tags(nets, args.unfold_net_labels, args.unfold_orient_marks)
 
     def edge_length(_a, _b, vi, vj) -> float:
         return float(np.linalg.norm(mesh.vertices[vi] - mesh.vertices[vj]))

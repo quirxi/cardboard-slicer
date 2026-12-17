@@ -1351,6 +1351,24 @@ def build_parser() -> argparse.ArgumentParser:
                         help=_("--unfold: place the nets with the simple "
                                "left-to-right shelf layout instead of the "
                                "real nesting (debugging aid)"))
+    parser.add_argument("--unfold-net-labels", type=str, default="outside",
+                        choices=["outside", "inside", "none"],
+                        metavar=_("MODE"),
+                        help=_("--unfold: print the net name (NET 01, "
+                               "NET 02, ...) inside every net; inside "
+                               "mirrors the text so it reads correctly "
+                               "when the folded model is viewed from the "
+                               "inside (default: outside)"))
+    parser.add_argument("--unfold-orient-marks", type=str, default="outside",
+                        choices=["outside", "inside", "none"],
+                        metavar=_("MODE"),
+                        help=_("--unfold: add an orientation mark "
+                               "(triangle plus the OUTSIDE word) to every "
+                               "net so the printed side is known to face "
+                               "outwards; inside mirrors the mark so it "
+                               "reads correctly when the folded model is "
+                               "viewed from the inside (default: "
+                               "outside)"))
     parser.add_argument("--unfold-max-overlap", type=float, default=1.0,
                         metavar=_("PCT"),
                         help=_("--unfold: max allowed net self-overlap in "

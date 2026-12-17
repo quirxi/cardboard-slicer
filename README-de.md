@@ -241,6 +241,8 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--unfold` | Unfold-Modus: faltet ein Low-Poly-Mesh in ein Papercraft-Netz mit Berg-/Tal-Falzlinien, Klebetabs und Kantennummern statt es in Schichten zu schneiden (siehe [Unfold-Modus](#unfold-modus-papercraft-netze)); nicht kombinierbar mit `--interlock` | aus |
 | `--unfold-no-merge` | `--unfold`: jedes Dreieck bleibt eine eigene Facette statt koplanarer Nachbarn zu größeren Teilen zu verschmelzen (exakte Rekonstruktion, viele mehr Falzlinien) | aus |
 | `--unfold-no-nest` | `--unfold`: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe) | aus |
+| `--unfold-net-labels` | `--unfold`: druckt den Netznamen (NET 01, NET 02, ...) in jedes Netz; `inside` spiegelt den Text, damit er lesbar ist, wenn das gefaltete Modell von innen betrachtet wird | outside |
+| `--unfold-orient-marks` | `--unfold`: fügt jedem Netz eine Orientierungsmarke hinzu (Dreieck plus das Wort AUSSEN), damit die bedruckte Seite nach außen zeigt; `inside` spiegelt die Marke | outside |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
 | `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
 | `--reduce-to N` | Wie `--reduce-faces`, aber mit absolutem Ziel: reduziert das Mesh auf höchstens N Faces (z. B. 300 für ein Papercraft-Budget) und schreibt `INPUT-<n>f.stl`; nicht mit `--reduce-faces` kombinierbar | – |
@@ -553,6 +555,10 @@ Das SVG gruppiert die Ausgabe nach Operation – `cuts`, `tabs`,
 unterschiedliche Leistungen zuweisen kann (durchtrennen / Falze ritzen). In
 der DXF-Datei erscheint dieselbe Aufteilung als Layer `UNFOLD_CUT`,
 `UNFOLD_TAB`, `UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` und `UNFOLD_TEXT`.
+Hinweis zu den `inside`-Modi: gespiegelter DXF-Text nutzt einen
+negativen TEXT-Breitenfaktor, den AutoCAD/ODA-Viewer berücksichtigen,
+aber nicht jeder schlichte Viewer – prüfe dein Werkzeug oder weiche
+auf `outside` aus.
 
 Low-Poly heißt: wasserdichte Meshes mit einigen hundert bis wenigen
 Tausend Faces. Die Teile werden geschnitten, die Falze geritzt und die
@@ -571,6 +577,17 @@ Schnittabstand und wandern auf weitere Bögen, statt sich zu überlappen.
 rechts zurück (Debug-Hilfe). Für Papercraft etwa 200-500 Faces anpeilen
 und vorher mit `--reduce-faces` reduzieren (siehe oben) – bei dieser
 Auflösung lassen sich stark gekrümmte Scans deutlich sauberer entfalten.
+
+Jedes Netz trägt seinen Namen (`NET 01`, ...) plus eine
+Orientierungsmarke (Dreieck und das Wort AUSSEN) in seiner größten
+Facette, damit die Netze auf dem Bogen identifizierbar bleiben und die
+bedruckte Seite nach dem Falten eindeutig ist. Beides lässt sich
+unabhängig voneinander mit `--unfold-net-labels` /
+`--unfold-orient-marks` einstellen (`outside` = lesbar auf dem Bogen,
+`inside` = gespiegelt, damit es lesbar ist, wenn das gefaltete Modell
+von innen betrachtet wird – die Außenseite bleibt sauber,
+`none` = aus). Die Marke überquert nie eine Schnitt- oder Falzlinie
+und entfällt, wenn keine Facette Platz bietet.
 
 <a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
