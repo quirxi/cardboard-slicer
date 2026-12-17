@@ -472,8 +472,8 @@ def _net_conflicts(net: Net) -> list:
     intersection test. Two cheap filters cut that set down further:
     pairs whose bounding boxes barely overlap cannot exceed the area
     threshold, and the surviving intersections are computed batched
-    (one vectorized shapely call per facet) against the prepared facet
-    geometry instead of one Python call per pair.
+    (one vectorized shapely call per facet) instead of one Python call
+    per pair.
     """
     fids = list(net.polys)
     geoms = [net.polys[f] for f in fids]
@@ -493,9 +493,12 @@ def _net_conflicts(net: Net) -> list:
                 > 1e-6]
         if not cand:
             continue
-        shapely.prepare(g)
+        # scalar first: GEOS overlay is argument-order dependent for
+        # nearly-degenerate inputs, and the old pair loop evaluated
+        # g.intersection(other) - keep that exact order so the greedy
+        # reduction makes identical decisions
         areas = shapely.area(shapely.intersection(
-            np.array([geoms[j] for j in cand], dtype=object), g))
+            g, np.array([geoms[j] for j in cand], dtype=object)))
         for j, area in zip(cand, areas):
             if area > 1e-6:
                 conflicts.append((float(area), fid, fids[j]))
@@ -559,9 +562,9 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     """
     n_extra = 0
     # conflict lists are cached across iterations: a cut only splits one
-    # net into two, and a rigid split cannot change intra-net overlap
-    # areas - the two children's lists are exact partitions of the old
-    # list, so recomputing every net after every cut would be pure waste
+    # net into two, and every other net's polygons are untouched, so
+    # recomputing all of them after every cut would be pure waste - only
+    # the moved side pays for one fresh pass (see the split below)
     conflicts = {id(net): _net_conflicts(net) for net in nets}
     for _ in range(max_iter):
 
@@ -640,17 +643,14 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
             del net.polys[fid]
             del net.placement[fid]
         net.facets = [f for f in net.facets if f not in seen]
-        # partition the split net's conflict list instead of recomputing:
-        # pairs inside the moved side belong to the new net, pairs inside
-        # the kept side stay with the net, cross pairs are gone (they now
-        # live in different nets) - the split is a rigid translation, so
-        # the intra-side areas are unchanged
+        # the kept side's polygons are untouched, so its cached conflict
+        # list stays exact; the moved side is re-anchored, and translating
+        # coordinates rounds them, so its list is recomputed fresh -
+        # cross pairs are simply gone (they now live in different nets)
         conf_old = conf
-        conf_new = [(a, fa, fb) for a, fa, fb in conf_old
-                    if fa in seen and fb in seen]
         conflicts[id(net)] = [(a, fa, fb) for a, fa, fb in conf_old
                               if fa not in seen and fb not in seen]
-        conflicts[id(new)] = conf_new
+        conflicts[id(new)] = _net_conflicts(new)
         nets.append(new)
         _rebuild_net_folds(net, facets, folds, vertices)
         _rebuild_net_folds(new, facets, folds, vertices)
