@@ -1452,6 +1452,9 @@ def main(argv=None):
     if args.layer and (args.interlock or args.unfold):
         raise SystemExit(
             _("--layer cannot be combined with --interlock or --unfold."))
+    if args.interlock and args.unfold:
+        raise SystemExit(
+            _("--unfold cannot be combined with --interlock."))
     if args.reduce_faces is not None or args.reduce_to is not None:
         if args.reduce_faces is not None and args.reduce_to is not None:
             raise SystemExit(
@@ -1538,9 +1541,6 @@ def main(argv=None):
         interlock.run(args)
         return
     if args.unfold:
-        if args.interlock:
-            raise SystemExit(
-                _("--unfold cannot be combined with --interlock."))
         # Imported lazily for the same reason as interlock above.
         import unfold
         unfold.run(args)
