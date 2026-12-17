@@ -924,13 +924,14 @@ def _tag_metrics(name_text: str, side_word: str,
     name_w = _TAG_CHAR_W * size * len(name_text)
     tri_w = _TAG_TRI_W * size
     word_w = _TAG_CHAR_W * size * len(side_word)
-    parts = []
-    if name_text:
-        parts.append(name_w)
+    gap = _TAG_GAP * size
     if side_word:
-        parts.append(tri_w + word_w)
-    n_gaps = max(0, len(parts) - 1)
-    total_w = sum(parts) + _TAG_GAP * size * n_gaps
+        # [name] gap [triangle] gap [word]; with the name off the
+        # triangle+word pair keeps one gap between them
+        total_w = (name_w + gap + tri_w + gap + word_w if name_text
+                   else tri_w + gap + word_w)
+    else:
+        total_w = name_w
     half_h = 0.75 * size
     name_cx = -total_w / 2.0 + name_w / 2.0 if name_text else 0.0
     tri_cx = 0.0
