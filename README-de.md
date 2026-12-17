@@ -593,17 +593,12 @@ Realistisches Material jenseits der synthetischen Meshes: `tests/met-*`
 enthält drei Photogrammetrie-Scans, die The Metropolitan Museum of Art
 unter CC0 veröffentlicht hat (ein sasanidisches Elefanten-Schachfiguren-
 Teil, ein Bogenstein, Carpeaux' Ugolino-Statue; je 100 000 Faces, mit
-den üblichen Scan-Artefakten), und `tests/pteranodon/`,
-`tests/deer-skull/` und `tests/diodon/` enthalten drei Smithsonian-
-Open-Access-Scans unter CC0 (ein Pterosaurier-Knochen, ein Säugetier-
-Schädel, ein Igelfisch; je 100 000+ Faces). Der wasserdichte Elefant
-und die Pteranodon- und Hirschschädel-Scans laufen durch die komplette
-Pipeline (`--reduce-to 400 --unfold`, dann `--reconstruct`); der
-Bogenstein, Ugolino und der Igelfisch werden mit einer sauberen Meldung
-abgelehnt, denn das Entfalten braucht ein mannigfaltiges Mesh (Löcher
-und non-manifold-Kanten stecken in Photogrammetrie- wie in CT-Scans) –
-solche Scans vorher reparieren (z. B. mit der Blender-3D-Print-Toolbox
-oder „Make Manifold"), bevor sie entfaltet werden.
+den üblichen Scan-Artefakten). Der wasserdichte Elefant läuft durch die
+komplette Pipeline (`--reduce-to 400 --unfold`, dann `--reconstruct`);
+die beiden nicht-wasserdichten Scans werden mit einer sauberen Meldung
+abgelehnt, denn das Entfalten braucht ein mannigfaltiges Mesh – solche
+Scans vorher reparieren (z. B. mit der Blender-3D-Print-Toolbox oder
+„Make Manifold"), bevor sie entfaltet werden.
 
 <a id="rückfalten-als-prüfung"></a>
 ### Rückfalten als Prüfung
@@ -674,12 +669,9 @@ jeweiligen Verzeichnis. `tests/bunny-lowpoly/` ist ein echter 402-Faces-Scan
 eines Hasen für den Unfold-Modus, und `tests/t-rex/` ist ein echter gescannter
 Low-Poly-T-Rex (50 000 Dreiecke) als schweres Unfold-Benchmark.
 `tests/met-*` sind drei 100 000-Faces-Photogrammetrie-Scans des
-Metropolitan Museum of Art (CC0) mit realistischen Scan-Artefakten, und
-`tests/pteranodon/`, `tests/deer-skull/`, `tests/diodon/` sind
-Smithsonian-Open-Access-Scans (CC0) eines Pterosaurier-Knochens, eines
-Säugetier-Schädels und eines Fischs. `python3 tests/check_realistic.py`
-fährt die komplette Reduce/Unfold/Reconstruct-Pipeline über alle
-davon – inklusive der erwarteten sauberen Ablehnungen (lokal – braucht
+Metropolitan Museum of Art (CC0) mit realistischen Scan-Artefakten;
+`python3 tests/check_realistic.py` fährt die komplette
+Reduce/Unfold/Reconstruct-Pipeline darüber (lokal – braucht
 fast-simplification).
 `python3 tests/make_test_models.py` generiert die synthetischen Modelle,
 darunter `tests/t-rex-blocky/`, ein kastiger 364-Faces-T-Rex, der für
