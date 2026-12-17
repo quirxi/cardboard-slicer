@@ -52,6 +52,31 @@ def simplify_mesh(mesh: trimesh.Trimesh,
     """
     n = len(mesh.faces)
     target = max(4, int(round(n * target_pct / 100.0)))
+    return simplify_to_count(mesh, target)
+
+
+def simplify_to_count(mesh: trimesh.Trimesh,
+                      target_count: int) -> trimesh.Trimesh:
+    """Reduce a mesh to at most ``target_count`` faces (absolute count).
+
+    Same algorithm as :func:`simplify_mesh`, but the goal is an exact
+    face count instead of a percentage - handy when the papercraft
+    budget (a few hundred faces) is known up front.
+
+    Args:
+        mesh: Input triangle mesh.
+        target_count: Absolute target face count; must be >= 4 (a
+            closed mesh cannot have fewer faces).
+
+    Returns:
+        The simplified mesh. For a target that is not below the
+        original face count, a copy of the input is returned.
+
+    Raises:
+        ReductionError: If fast-simplification is not installed.
+    """
+    n = len(mesh.faces)
+    target = max(4, int(target_count))
     if target >= n:
         return mesh.copy()
     try:
@@ -69,22 +94,23 @@ def simplify_mesh(mesh: trimesh.Trimesh,
     return trimesh.Trimesh(pts, faces, process=False)
 
 
-def output_path(args, input_path: Path, pct: float) -> Path:
+def output_path(args, input_path: Path, tag: str) -> Path:
     """Compute the output file path for a reduced model.
 
     Args:
         args: Parsed CLI arguments; ``slicer.main`` sets
             ``args._explicit_outdir`` when ``--output-dir`` was given.
         input_path: Path of the input mesh.
-        pct: Requested percentage (formatted as in the file name).
+        tag: Name suffix core, e.g. ``"10pct"`` (percent mode) or
+            ``"500f"`` (absolute count mode).
 
     Returns:
-        ``--model`` if given, else ``<output-dir>/<stem>-<pct>pct.stl``
+        ``--model`` if given, else ``<output-dir>/<stem>-<tag>.stl``
         when ``--output-dir`` was passed explicitly, else
-        ``<input-dir>/<stem>-<pct>pct.stl``.
+        ``<input-dir>/<stem>-<tag>.stl``.
     """
     stem = input_path.stem
-    name = f"{stem}-{'%g' % pct}pct.stl"
+    name = f"{stem}-{tag}.stl"
     if args.model is not None:
         return args.model
     if getattr(args, "_explicit_outdir", False):
@@ -104,15 +130,18 @@ def run(args) -> None:
 
 
 def reduce_to_file(args) -> Path:
-    """Reduce ``args.input`` by ``args.reduce_faces`` and write it.
+    """Reduce ``args.input`` and write it.
 
-    Shared by the standalone ``--reduce-faces`` mode and the
-    ``--unfold --reduce-faces`` combination (where unfold then works
-    on the written low-poly mesh).
+    Shared by the standalone ``--reduce-faces``/``--reduce-to`` modes
+    and the ``--unfold --reduce-faces``/``--unfold --reduce-to``
+    combinations (where unfold then works on the written low-poly
+    mesh). The target is either a percentage of the original faces
+    (``args.reduce_faces``) or an absolute face count
+    (``args.reduce_to``); exactly one of them is set.
 
     Args:
-        args: Parsed arguments (``input``, ``reduce_faces``, optional
-            ``model``/``output_dir``).
+        args: Parsed arguments (``input``, ``reduce_faces`` xor
+            ``reduce_to``, optional ``model``/``output_dir``).
 
     Returns:
         The path of the written reduced mesh.
@@ -124,17 +153,24 @@ def reduce_to_file(args) -> Path:
     mesh = slicer.load_mesh(args.input, args.scale, args.height)
     n_orig = len(mesh.faces)
     was_watertight = bool(mesh.is_watertight)
-    reduced = simplify_mesh(mesh, args.reduce_faces)
+    if args.reduce_to is not None:
+        reduced = simplify_to_count(mesh, args.reduce_to)
+        tag = f"{args.reduce_to}f"
+        detail = _("{n} faces target").format(n=args.reduce_to)
+    else:
+        reduced = simplify_mesh(mesh, args.reduce_faces)
+        tag = f"{'%g' % args.reduce_faces}pct"
+        detail = _("{pct:g} % target").format(pct=args.reduce_faces)
     n_new = len(reduced.faces)
     actual_pct = 100.0 * n_new / n_orig
 
-    out_path = output_path(args, Path(args.input), args.reduce_faces)
+    out_path = output_path(args, Path(args.input), tag)
     reduced.export(out_path)
 
     print(_("Reduced {name}: {a} -> {b} faces "
-            "({pct:g} % target, {actual:.1f} % of the original).")
+            "({detail}, {actual:.1f} % of the original).")
           .format(name=Path(args.input).name, a=n_orig, b=n_new,
-                  pct=args.reduce_faces, actual=actual_pct))
+                  detail=detail, actual=actual_pct))
     print(_("Written: {path}").format(path=out_path))
     if was_watertight and not reduced.is_watertight:
         print(_("WARNING: the original mesh was watertight, the reduced "
