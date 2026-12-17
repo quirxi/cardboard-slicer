@@ -515,6 +515,9 @@ larger facets, the facets are unfolded into the plane with a minimal
 set of cuts, fold lines are marked as **mountain** or **valley**, glue
 tabs and matching edge numbers (the same number marks both sides of
 every glue edge) are added, and the nets are nested onto the sheets.
+Each number is engraved inside its own facet near its edge, parallel
+to it; the font shrinks in steps when a facet is too small, so
+numbers never cross a cut or fold line.
 
 ![Unfold](docs/images/unfold.png)
 

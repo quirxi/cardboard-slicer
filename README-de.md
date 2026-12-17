@@ -537,7 +537,10 @@ Mit `--unfold` wird ein Low-Poly-Mesh in ein faltbares 2D-Netz verwandelt
 verschmolzen, die Facetten mit einem minimalen Satz Schnitte in die Ebene
 gefaltet, Falzlinien als **Berg** oder **Tal** markiert, Klebetabs und
 passende Kantennummern ergänzt (dieselbe Nummer markiert beide Seiten jeder
-Klebekante) und die Netze auf die Bögen genestet.
+Klebekante) und die Netze auf die Bögen genestet. Jede Nummer wird in der
+eigenen Facette nahe ihrer Kante und parallel zu ihr graviert; die Schrift
+verkleinert sich stufenweise, wenn eine Facette zu klein ist, sodass
+Nummern nie eine Schnitt- oder Falzlinie kreuzen.
 
 ![Unfold](docs/images/unfold.png)
 

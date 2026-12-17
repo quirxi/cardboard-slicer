@@ -39,9 +39,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import trimesh
 from shapely.affinity import affine_transform as _affine
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
+import shapely.prepared
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
 
@@ -694,10 +695,11 @@ def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
     return tab
 
 
-# outward offsets tried in order when placing an edge number: the
-# midpoint position first, then further out if a neighbour label is in
-# the way (see _place_label)
-_LABEL_OFFSETS = (2.5, 3.5, 5.0)
+# inward offsets tried in order when placing an edge number: the number
+# sits INSIDE its own facet close to its edge (papercraft style); if
+# nothing fits, the search slides along the edge and widens, and only
+# as a last resort moves to the outside (see _place_label)
+_LABEL_OFFSETS = (1.5, 2.5, 4.0)
 
 
 def _label_angle(seg: tuple) -> float:
@@ -727,8 +729,10 @@ def _label_box(pos: np.ndarray, angle: float, number: int,
     a = np.radians(angle)
     u = np.array([np.cos(a), np.sin(a)])
     v = np.array([-u[1], u[0]])
+    # ring order (not a bowtie) so the box is a valid simple polygon
     return np.array([pos + s1 * half_len * u + s2 * half_w * v
-                     for s1 in (-1.0, 1.0) for s2 in (-1.0, 1.0)])
+                     for s1, s2 in ((-1.0, -1.0), (1.0, -1.0),
+                                    (1.0, 1.0), (-1.0, 1.0))])
 
 
 def _boxes_overlap(a: np.ndarray, b: np.ndarray,
@@ -753,19 +757,37 @@ def _boxes_overlap(a: np.ndarray, b: np.ndarray,
 def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
                 placed: list) -> bool:
     box = _label_box(pos, angle, number, size)
-    return not any(_boxes_overlap(box, other) for other in placed)
+    if not placed:
+        return True
+    # cheap axis-aligned prefilter over all placed boxes at once (the
+    # exact SAT test below then only sees the few surviving pairs)
+    P = np.asarray(placed)
+    pb_min, pb_max = P.min(axis=1), P.max(axis=1)
+    b_min, b_max = box.min(axis=0), box.max(axis=0)
+    sep = ((pb_min > b_max + 0.2).any(axis=1)
+           | (pb_max < b_min - 0.2).any(axis=1))
+    return not any(_boxes_overlap(box, other)
+                   for other in P[~sep])
 
 
 def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
                  placed: list) -> tuple:
     """Greedy label placement for one edge number.
 
-    Long edges are placed first (caller sorts); a label keeps its
-    midpoint position while it is free, otherwise it first moves
-    further out from the edge, then slides along the edge in fixed
-    steps. When every candidate still collides the plain midpoint
-    position wins - a rare visual overlap is better than a lost
-    number."""
+    Long edges are placed first (caller sorts). The label lives INSIDE
+    its own facet, parallel to and near its edge, and must satisfy two
+    hard constraints: its bounding box stays fully within the facet
+    polygon (so it never crosses a cut or fold line) and it does not
+    overlap an already placed number. Candidates are tried at
+    increasing distance from the edge, then sliding along it in fixed
+    steps. If the facet is too small the font shrinks in steps instead
+    of giving up; only when even the smallest size has no inward room
+    does the label move to the outside of the edge (where line-
+clearance cannot be guaranteed) - a slightly ambiguous number is
+    better than a lost one.
+
+    Returns (position, angle, used_size) - the caller must draw the
+    label at used_size and reserve its box at that size."""
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
     length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
@@ -773,20 +795,46 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     out = _outward_dir(poly, p1, p2)
     mid = (p1 + p2) / 2.0
     angle = _label_angle(seg)
-    fallback = tuple(mid + out * _LABEL_OFFSETS[0])
-    slide = 0.8 * size
-    n_steps = int(length / (2.0 * slide))
-    for offset in _LABEL_OFFSETS:
-        base = mid + out * offset
-        if _label_free(base, angle, number, size, placed):
-            return tuple(base), angle
-        # slide along the edge (clamped to the edge extent) and retry
-        for k in range(1, n_steps + 1):
-            for shift in (k * slide, -k * slide):
-                pos = base + d * shift
-                if _label_free(pos, angle, number, size, placed):
-                    return tuple(pos), angle
-    return fallback, angle
+    inward = -out
+    # prepared geometry makes the many containment probes cheap
+    inside = shapely.prepared.prep(poly)
+
+    for shrink in (1.0, 0.7, 0.5):
+        s = size * shrink
+        slide = 0.8 * s
+        n_steps = int(length / (2.0 * slide))
+
+        def fits(pos: np.ndarray, s: float = s) -> bool:
+            box = Polygon(_label_box(pos, angle, number, s))
+            return (inside.contains(box)
+                    and _label_free(pos, angle, number, s, placed))
+
+        for offset in _LABEL_OFFSETS:
+            base = mid + inward * offset
+            if fits(base):
+                return tuple(base), angle, s
+            # slide along the edge (clamped to the edge extent) and retry
+            for k in range(1, n_steps + 1):
+                for shift in (k * slide, -k * slide):
+                    pos = base + d * shift
+                    if fits(pos):
+                        return tuple(pos), angle, s
+    # last resort: outside the facet (tiny/sliver facets). Containment
+    # is impossible there, so only the number-vs-number check applies.
+    for shrink in (1.0, 0.7, 0.5):
+        s = size * shrink
+        slide = 0.8 * s
+        n_steps = int(length / (2.0 * slide))
+        for offset in _LABEL_OFFSETS:
+            base = mid + out * offset
+            if _label_free(base, angle, number, s, placed):
+                return tuple(base), angle, s
+            for k in range(1, n_steps + 1):
+                for shift in (k * slide, -k * slide):
+                    pos = base + d * shift
+                    if _label_free(pos, angle, number, s, placed):
+                        return tuple(pos), angle, s
+    return (tuple(mid + out * _LABEL_OFFSETS[0]), angle, size)
 
 
 def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
@@ -802,8 +850,9 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     The numbers are placed in a SECOND pass: all label candidates of a
     net are collected first, then placed greedily from the longest to
     the shortest edge with an overlap check, so numbers stay legible
-    even on nets with many short edges (they are rotated parallel to
-    their edge and pushed outward/slid along it when they collide).
+    even on nets with many short edges (they sit inside their own
+    facet, rotated parallel to their edge, and slide along it or move
+    deeper into the facet when they collide).
     """
     net_of = {fid: net for net in nets for fid in net.facets}
     size = _STYLES["number"]["size"]
@@ -837,12 +886,12 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
         placed: list = []
         for fid, seg_t, number in cands:
-            text_pos, angle = _place_label(net.polys[fid], seg_t,
-                                           number, size, placed)
+            text_pos, angle, used = _place_label(net.polys[fid], seg_t,
+                                                 number, size, placed)
             placed.append(_label_box(np.asarray(text_pos), angle,
-                                     number, size))
+                                     number, used))
             net.edge_numbers.append(
-                (fid, seg_t, number, text_pos, angle))
+                (fid, seg_t, number, text_pos, angle, used))
 
 
 # ---------------------------------------------------------------------------
@@ -893,6 +942,25 @@ def layout_nets_nested(nets: list[Net], sheet_w: float, sheet_h: float,
     for i, net in enumerate(nets):
         outline = unary_union(
             [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
+        # numbers that had to move OUTSIDE their facet (sliver facets
+        # with no inward room) become part of the footprint: the packer
+        # then reserves their room, so they can never reach a neighbour
+        # net's geometry or labels. A thin connector keeps each label
+        # fused to its net instead of exploding the convex-hull fallback.
+        extras = []
+        for fid, seg, _number, pos, angle, tsize in net.edge_numbers:
+            box = Polygon(_label_box(np.asarray(pos, dtype=float),
+                                     angle, _number, tsize))
+            if net.polys[fid].covers(box):
+                continue
+            mid = (np.asarray(seg[0], dtype=float)
+                   + np.asarray(seg[1], dtype=float)) / 2.0
+            link = LineString([tuple(pos), tuple(mid)]).buffer(
+                0.15, cap_style=2)
+            extras.append(box)
+            extras.append(link)
+        if extras:
+            outline = unary_union([outline, *extras]).buffer(0)
         if outline.geom_type == "MultiPolygon":
             # tabs can touch their facet only at a point, which unions
             # into disconnected pieces; grow slightly until they fuse
@@ -988,7 +1056,7 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                 f'<line x1="{x1:.3f}" y1="{y1:.3f}" x2="{x2:.3f}" '
                 f'y2="{y2:.3f}" stroke="{st["stroke"]}" '
                 f'stroke-width="{st["width"]}"{dash}/>')
-        for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
+        for _fid, _seg, number, (tx, ty), angle, tsize in net.edge_numbers:
             # the number sits parallel to its edge; SVG's y axis points
             # down (the frame is mirrored), so the rotation is negated
             txr, tyr = _xform_rot(tx, ty, rot)
@@ -999,7 +1067,7 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
             nums.append(
                 f'<text x="{x:.3f}" y="{y:.3f}" '
                 f'transform="rotate({rot_t:.1f} {x:.3f} {y:.3f})" '
-                f'font-size="{_STYLES["number"]["size"]}" '
+                f'font-size="{tsize:.2f}" '
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
                 f'dominant-baseline="middle">{number}</text>')
@@ -1064,14 +1132,14 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
             msp.add_line((round(p1x + dx, 3), round(p1y + dy, 3)),
                          (round(p2x + dx, 3), round(p2y + dy, 3)),
                          dxfattribs={"layer": layer})
-        for _fid, _seg, number, (tx, ty), angle in net.edge_numbers:
+        for _fid, _seg, number, (tx, ty), angle, tsize in net.edge_numbers:
             # DXF is y-up: the edge-parallel rotation plus the net's
             # nesting rotation go in directly
             txr, tyr = _xform_rot(tx, ty, rot)
             msp.add_text(
                 str(number),
                 dxfattribs={"layer": "UNFOLD_TEXT",
-                            "height": _STYLES["number"]["size"],
+                            "height": round(tsize, 3),
                             "rotation": round(angle + rot, 1)},
             ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
