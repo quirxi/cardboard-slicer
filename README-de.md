@@ -589,6 +589,8 @@ von innen betrachtet wird – die Außenseite bleibt sauber,
 `none` = aus). Die Marke überquert nie eine Schnitt- oder Falzlinie
 und entfällt, wenn keine Facette Platz bietet.
 
+![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
+
 Realistisches Material jenseits der synthetischen Meshes: `tests/met-*`
 enthält drei Photogrammetrie-Scans, die The Metropolitan Museum of Art
 unter CC0 veröffentlicht hat (ein sasanidisches Elefanten-Schachfiguren-
