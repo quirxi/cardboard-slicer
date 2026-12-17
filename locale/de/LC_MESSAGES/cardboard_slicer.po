@@ -812,3 +812,24 @@ msgstr "Reduziert das Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertieru
 
 msgid "--unfold: place the nets with the simple left-to-right shelf layout instead of the real nesting (debugging aid)"
 msgstr "--unfold: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe)"
+
+msgid "--reduce-to N must be at least 4 (a closed mesh cannot have fewer faces)."
+msgstr "--reduce-to N muss mindestens 4 sein (ein geschlossenes Mesh kann nicht weniger Faces haben)."
+
+msgid "--reduce-to and --reduce-faces cannot be combined - give exactly one target."
+msgstr "--reduce-to und --reduce-faces können nicht kombiniert werden – genau ein Ziel angeben."
+
+msgid "Reduced {name}: {a} -> {b} faces ({detail}, {actual:.1f} % of the original)."
+msgstr "Reduziert {name}: {a} -> {b} Faces ({detail}, {actual:.1f} % des Originals)."
+
+msgid "{n} faces target"
+msgstr "{n} Faces als Ziel"
+
+msgid "{pct:g} % target"
+msgstr "{pct:g} % als Ziel"
+
+msgid "--reduce-to: reduce the mesh to at most N faces (absolute count instead of the --reduce-faces percentage; e.g. 300 for a papercraft budget) and write INPUT-<n>f.stl; standalone, or before --unfold to unfold the low-poly mesh; not with --interlock or --reconstruct; not combinable with --reduce-faces"
+msgstr "--reduce-to: Reduziert das Mesh auf höchstens N Faces (absolute Zahl statt dem --reduce-faces-Prozentsatz; z. B. 300 für ein Papercraft-Budget) und schreibt INPUT-<n>f.stl; eigenständig oder vor --unfold, um das Low-Poly-Mesh zu entfalten; nicht mit --interlock oder --reconstruct; nicht mit --reduce-faces kombinierbar"
+
+msgid "N"
+msgstr "N"

@@ -1368,6 +1368,16 @@ def build_parser() -> argparse.ArgumentParser:
                                "INPUT-<pct>pct.stl; standalone, or before "
                                "--unfold to unfold the low-poly mesh; not "
                                "with --interlock or --reconstruct"))
+    parser.add_argument("--reduce-to", type=int, default=None,
+                        metavar=_("N"),
+                        help=_("--reduce-to: reduce the mesh to at most "
+                               "N faces (absolute count instead of the "
+                               "--reduce-faces percentage; e.g. 300 for a "
+                               "papercraft budget) and write "
+                               "INPUT-<n>f.stl; standalone, or before "
+                               "--unfold to unfold the low-poly mesh; not "
+                               "with --interlock or --reconstruct; not "
+                               "combinable with --reduce-faces"))
     parser.add_argument("--interlock-angle", type=float, default=90.0,
                         metavar=_("DEG"),
                         help=_("Azimuth angle between the two plate families "
@@ -1442,7 +1452,11 @@ def main(argv=None):
     if args.layer and (args.interlock or args.unfold):
         raise SystemExit(
             _("--layer cannot be combined with --interlock or --unfold."))
-    if args.reduce_faces is not None:
+    if args.reduce_faces is not None or args.reduce_to is not None:
+        if args.reduce_faces is not None and args.reduce_to is not None:
+            raise SystemExit(
+                _("--reduce-to and --reduce-faces cannot be combined - "
+                  "give exactly one target."))
         if args.interlock:
             raise SystemExit(
                 _("--reduce-faces cannot be combined with --interlock."))
@@ -1452,7 +1466,12 @@ def main(argv=None):
                   "--reconstruct."))
         if not args.input:
             raise SystemExit(_("--reduce-faces needs an input mesh."))
-        if not 0 < args.reduce_faces <= 100:
+        if args.reduce_to is not None:
+            if args.reduce_to < 4:
+                raise SystemExit(
+                    _("--reduce-to N must be at least 4 (a closed mesh "
+                      "cannot have fewer faces)."))
+        elif not 0 < args.reduce_faces <= 100:
             raise SystemExit(
                 _("--reduce-faces PCT must be greater than 0 and at most "
                   "100."))

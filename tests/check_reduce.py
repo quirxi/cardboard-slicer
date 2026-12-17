@@ -140,6 +140,65 @@ def check_unfold_combo() -> None:
               "unfolded it (1 net from 6 faces)")
 
 
+def check_reduce_to() -> None:
+    """--reduce-to N: absolute face target, naming, refusals, combo."""
+    model = REPO / "tests/t-rex/t-rex.stl"
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp)
+        # refusals: combined flags, too small target
+        cases = [
+            (["--reduce-to", "300", "--reduce-faces", "10"],
+             "--reduce-to + --reduce-faces"),
+            (["--reduce-to", "3"], "N < 4"),
+        ]
+        for extra, label in cases:
+            cmd = [sys.executable, str(REPO / "slicer.py"), str(model),
+                   *extra, "--output-dir", str(out_dir)]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode == 0:
+                fail(f"--reduce-to {label} was accepted")
+            else:
+                print(f"OK: {label} refused: "
+                      f"{(proc.stdout + proc.stderr).strip().splitlines()[-1]}")
+        # happy path: exact face count and INPUT-<n>f.stl naming
+        cmd = [sys.executable, str(REPO / "slicer.py"), str(model),
+               "--reduce-to", "2000", "--output-dir", str(out_dir)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            fail(f"--reduce-to 2000 failed: "
+                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+            return
+        out = out_dir / "t-rex-2000f.stl"
+        if not out.exists():
+            fail("--reduce-to did not write INPUT-<n>f.stl into the "
+                 "output directory")
+            return
+        import trimesh
+        n = len(trimesh.load(str(out)).faces)
+        if n > 2000:
+            fail(f"--reduce-to 2000 produced {n} faces (> 2000)")
+        elif n < 500:
+            fail(f"--reduce-to 2000 produced only {n} faces "
+                 f"(reduction failed)")
+        else:
+            print(f"OK: --reduce-to 2000 wrote t-rex-2000f.stl with "
+                  f"{n} faces")
+        # --unfold --reduce-to: reduce first, then unfold
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "slicer.py"), str(model),
+             "--reduce-to", "5000", "--unfold", "--output-dir",
+             str(out_dir)], capture_output=True, text=True)
+        if proc.returncode != 0:
+            fail(f"--unfold --reduce-to failed: "
+                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+        elif "Unfolded" not in proc.stdout:
+            fail("--unfold --reduce-to summary does not show that the "
+                 "reduced mesh was unfolded")
+        else:
+            print("OK: --unfold --reduce-to 5000 wrote the low-poly mesh "
+                  "and unfolded it")
+
+
 def check_model(model: Path, args: argparse.Namespace, out_dir: Path) -> None:
     """Audit one CLI reduction run in-process."""
     orig = slicer.load_mesh(str(model), None, None)
@@ -225,6 +284,7 @@ def main() -> int:
 
     check_validations()
     check_unfold_combo()
+    check_reduce_to()
     with tempfile.TemporaryDirectory() as tmp:
         out_dir = Path(tmp)
         for model in models:

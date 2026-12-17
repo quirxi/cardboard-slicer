@@ -145,13 +145,13 @@ a hollow shell of the original shape. Details: [Unfold mode](#unfold-mode-paperc
 
 Papercraft works best with a few hundred faces (roughly 200-500):
 larger, easier-to-cut parts, fewer fold lines and fewer numbered edges.
-High-resolution scans should therefore be reduced first. Check the
-percentage your model needs: `--reduce-faces PCT` keeps PCT percent of
-the faces, so a 50 000-triangle scan lands in the 200-500 range with
-about `--reduce-faces 0.5` to `--reduce-faces 1`. Run it standalone
-first, look at the low-poly result, then cut the nets from it in one go
-with `--unfold --reduce-faces PCT` (the reduced mesh is written next to
-the sheets).
+High-resolution scans should therefore be reduced first - with
+`--reduce-to N` you simply name the face budget (e.g.
+`--reduce-to 300`), or with `--reduce-faces PCT` a percentage (a
+50 000-triangle scan lands in the 200-500 range with about 0.5 to 1 %).
+Run it standalone first, look at the low-poly result, then cut the nets
+from it in one go with `--unfold --reduce-to N` (the reduced mesh is
+written next to the sheets).
 
 <a id="installation"></a>
 ## Installation
@@ -231,6 +231,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--unfold-no-nest` | `--unfold`: place the nets with the simple left-to-right shelf layout instead of the real nesting (debugging aid) | off |
 | `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
 | `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); standalone, or before `--unfold` to cut the nets from the low-poly model; not combinable with `--interlock` or `--reconstruct` | – |
+| `--reduce-to N` | Same as `--reduce-faces`, but with an absolute target: reduce the mesh to at most N faces (e.g. 300 for a papercraft budget) and write `INPUT-<n>f.stl`; not combinable with `--reduce-faces` | – |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
 | `--model FILE` | Output file for `--reconstruct`; the format follows the extension: `.stl`, `.obj` or `.ply`; `--output-dir` moves it into the output directory | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Registration holes for alignment dowels (e.g. 4 mm wooden sticks); hole count (1 for solid rotationally symmetric bodies, otherwise 2) and positions are chosen automatically in segments that follow the model's overhangs | `on` |

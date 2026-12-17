@@ -155,13 +155,12 @@ heraus kommt eine hohle Schale der Originalform. Details:
 Papercraft funktioniert am besten mit einigen hundert Faces (etwa
 200-500): größere, leichter schneidbare Teile, weniger Falzlinien und
 weniger nummerierte Kanten. Hochauflösende Scans sollten deshalb zuerst
-reduziert werden. Prüfe den Prozentsatz, den dein Modell braucht:
-`--reduce-faces PCT` behält PCT Prozent der Dreiecke – ein
-50.000-Dreiecke-Scan landet mit rund `--reduce-faces 0.5` bis
-`--reduce-faces 1` im Bereich 200-500. Erst eigenständig laufen lassen,
-das Low-Poly-Ergebnis ansehen, dann in einem Zug die Bögen daraus
-schneiden mit `--unfold --reduce-faces PCT` (das reduzierte Mesh liegt
-neben den Bögen).
+reduziert werden – mit `--reduce-to N` nennst du einfach das Face-Budget
+(z. B. `--reduce-to 300`), mit `--reduce-faces PCT` einen Prozentsatz
+(ein 50.000-Dreiecke-Scan landet mit rund 0,5 bis 1 % im Bereich
+200-500). Erst eigenständig laufen lassen, das Low-Poly-Ergebnis ansehen,
+dann in einem Zug die Bögen daraus schneiden mit
+`--unfold --reduce-to N` (das reduzierte Mesh liegt neben den Bögen).
 
 <a id="installation"></a>
 ## Installation
@@ -244,6 +243,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--unfold-no-nest` | `--unfold`: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe) | aus |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
 | `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
+| `--reduce-to N` | Wie `--reduce-faces`, aber mit absolutem Ziel: reduziert das Mesh auf höchstens N Faces (z. B. 300 für ein Papercraft-Budget) und schreibt `INPUT-<n>f.stl`; nicht mit `--reduce-faces` kombinierbar | – |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
 | `--model FILE` | Ausgabedatei für `--reconstruct`; das Format folgt der Endung: `.stl`, `.obj` oder `.ply`; `--output-dir` verschiebt sie ins Ausgabeverzeichnis | `<DIR>/reconstructed.stl` |
 | `--holes` / `--no-holes` | Passlöcher für Ausrichtungs-Dowel (z. B. Holzstäbe 4 mm); Anzahl (1 bei massiven rotationssymmetrischen Körpern, sonst 2) und Positionen werden automatisch in Segmenten gewählt, die den Überhängen des Modells folgen | `ein` |
