@@ -42,6 +42,7 @@ from shapely.affinity import affine_transform as _affine
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
+import shapely
 import shapely.prepared
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
@@ -468,20 +469,39 @@ def _net_conflicts(net: Net) -> list:
 
     The bbox index (STRtree) keeps this fast even for nets with
     thousands of facets; only genuinely overlapping pairs pay for an
-    intersection test.
+    intersection test. Two cheap filters cut that set down further:
+    pairs whose bounding boxes barely overlap cannot exceed the area
+    threshold, and the surviving intersections are computed batched
+    (one vectorized shapely call per facet) instead of one Python call
+    per pair.
     """
     fids = list(net.polys)
     geoms = [net.polys[f] for f in fids]
     tree = STRtree(geoms)
     conflicts: list = []
     for i, fid in enumerate(fids):
-        for j in tree.query(geoms[i]):
-            j = int(j)
-            if j <= i:
-                continue
-            area = float(geoms[i].intersection(geoms[j]).area)
+        g = geoms[i]
+        gx0, gy0, gx1, gy1 = g.bounds
+        cand = [int(j) for j in tree.query(g) if int(j) > i]
+        if not cand:
+            continue
+        # the intersection area can never exceed the bbox overlap area,
+        # so pairs below the threshold are decided without GEOS
+        cand = [j for j in cand
+                if (min(gx1, geoms[j].bounds[2]) - max(gx0, geoms[j].bounds[0]))
+                * (min(gy1, geoms[j].bounds[3]) - max(gy0, geoms[j].bounds[1]))
+                > 1e-6]
+        if not cand:
+            continue
+        # scalar first: GEOS overlay is argument-order dependent for
+        # nearly-degenerate inputs, and the old pair loop evaluated
+        # g.intersection(other) - keep that exact order so the greedy
+        # reduction makes identical decisions
+        areas = shapely.area(shapely.intersection(
+            g, np.array([geoms[j] for j in cand], dtype=object)))
+        for j, area in zip(cand, areas):
             if area > 1e-6:
-                conflicts.append((area, fid, fids[j]))
+                conflicts.append((float(area), fid, fids[j]))
     return conflicts
 
 
@@ -541,8 +561,12 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     edge, so the loop always terminates.
     """
     n_extra = 0
+    # conflict lists are cached across iterations: a cut only splits one
+    # net into two, and every other net's polygons are untouched, so
+    # recomputing all of them after every cut would be pure waste - only
+    # the moved side pays for one fresh pass (see the split below)
+    conflicts = {id(net): _net_conflicts(net) for net in nets}
     for _ in range(max_iter):
-        conflicts = {id(net): _net_conflicts(net) for net in nets}
 
         def _excess(net: Net) -> float:
             # overlap area above this net's personal budget; every
@@ -619,6 +643,14 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
             del net.polys[fid]
             del net.placement[fid]
         net.facets = [f for f in net.facets if f not in seen]
+        # the kept side's polygons are untouched, so its cached conflict
+        # list stays exact; the moved side is re-anchored, and translating
+        # coordinates rounds them, so its list is recomputed fresh -
+        # cross pairs are simply gone (they now live in different nets)
+        conf_old = conf
+        conflicts[id(net)] = [(a, fa, fb) for a, fa, fb in conf_old
+                              if fa not in seen and fb not in seen]
+        conflicts[id(new)] = _net_conflicts(new)
         nets.append(new)
         _rebuild_net_folds(net, facets, folds, vertices)
         _rebuild_net_folds(new, facets, folds, vertices)
