@@ -564,6 +564,16 @@ model is viewed from the inside - keeps the outside clean,
 `none` = off). The tag never crosses a cut or fold line and is skipped
 when no facet offers room.
 
+Realistic material beyond the synthetic meshes: `tests/met-*` holds
+three photogrammetry scans published by The Metropolitan Museum of Art
+under CC0 (a Sasanian elephant chessman, a voussoir, Carpeaux's Ugolino
+statue; 100 000 faces each, with the usual scan artifacts). The
+watertight elephant runs through the whole pipeline
+(`--reduce-to 400 --unfold`, then `--reconstruct`); the two
+non-watertight scans are refused with a clean message, because unfold
+needs a manifold mesh - repair such scans first (e.g. Blender's
+3D-Print Toolbox or "Make Manifold") before unfolding them.
+
 <a id="verify-by-folding-back"></a>
 ### Verify by folding back
 
@@ -631,6 +641,10 @@ packing quality, nesting speed and registration-hole placement; see the
 README in each directory. `tests/bunny-lowpoly/` is a real 402-face scan
 of a bunny for the unfold mode, and `tests/t-rex/` is a real scanned
 low-poly T-Rex (50 000 triangles) as a heavy unfold benchmark.
+`tests/met-*` are three 100 000-face photogrammetry scans of The
+Metropolitan Museum of Art (CC0) with realistic scan artifacts;
+`python3 tests/check_realistic.py` runs the full reduce/unfold/
+reconstruct pipeline on them (locally - needs fast-simplification).
 `python3 tests/make_test_models.py` generates the synthetic models
 including `tests/t-rex-blocky/`, a blocky 364-face T-Rex that stays
 fast enough for day-to-day unfold checks.
