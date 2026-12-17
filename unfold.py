@@ -42,6 +42,7 @@ from shapely.affinity import affine_transform as _affine
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
+import shapely
 import shapely.prepared
 
 import slicer  # shared infrastructure; late import keeps CLI startup lean
@@ -468,20 +469,36 @@ def _net_conflicts(net: Net) -> list:
 
     The bbox index (STRtree) keeps this fast even for nets with
     thousands of facets; only genuinely overlapping pairs pay for an
-    intersection test.
+    intersection test. Two cheap filters cut that set down further:
+    pairs whose bounding boxes barely overlap cannot exceed the area
+    threshold, and the surviving intersections are computed batched
+    (one vectorized shapely call per facet) against the prepared facet
+    geometry instead of one Python call per pair.
     """
     fids = list(net.polys)
     geoms = [net.polys[f] for f in fids]
     tree = STRtree(geoms)
     conflicts: list = []
     for i, fid in enumerate(fids):
-        for j in tree.query(geoms[i]):
-            j = int(j)
-            if j <= i:
-                continue
-            area = float(geoms[i].intersection(geoms[j]).area)
+        g = geoms[i]
+        gx0, gy0, gx1, gy1 = g.bounds
+        cand = [int(j) for j in tree.query(g) if int(j) > i]
+        if not cand:
+            continue
+        # the intersection area can never exceed the bbox overlap area,
+        # so pairs below the threshold are decided without GEOS
+        cand = [j for j in cand
+                if (min(gx1, geoms[j].bounds[2]) - max(gx0, geoms[j].bounds[0]))
+                * (min(gy1, geoms[j].bounds[3]) - max(gy0, geoms[j].bounds[1]))
+                > 1e-6]
+        if not cand:
+            continue
+        shapely.prepare(g)
+        areas = shapely.area(shapely.intersection(
+            np.array([geoms[j] for j in cand], dtype=object), g))
+        for j, area in zip(cand, areas):
             if area > 1e-6:
-                conflicts.append((area, fid, fids[j]))
+                conflicts.append((float(area), fid, fids[j]))
     return conflicts
 
 
