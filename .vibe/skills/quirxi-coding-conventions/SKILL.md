@@ -66,7 +66,8 @@ user-invocable: false
   - Patch (z. B. `v1.8.0` -> `v1.8.1`): kleine Verbesserungen, Bugfixes, Doku-Nachtr\u00e4ge \u2013 kein Minor-Bump daf\u00fcr.
   - Minor (z. B. `v1.8.x` -> `v1.9.0`): nur f\u00fcr echte, zusammenh\u00e4ngende Feature-Pakete.
   - Major: brichende \u00c4nderungen (CLI/API/Dateiformate).
-- Die Bezeichnung **`v1.0.0` ist der ersten Version vorbehalten, die vollst\u00e4ndig in der Real durchgetestet und f\u00fcr normale User freigegeben ist** \u2013 nicht der ersten funktionierenden Version. Vor diesem Meilenstein d\u00fcrfen Versionsnummern nicht als \u201eMarketing\u201c hochlaufen.
+- Der Meilenstein \u201evollst\u00e4ndig in der Realit\u00e4t durchgetestet und f\u00fcr normale User freigegeben\u201c wird als **`v2.0.0`** markiert (Major-Sprung) \u2013 nicht der ersten funktionierenden Version. Die fr\u00fchere `v1.0.0` blieb historisch an den Projektanfang gebunden; r\u00fcckw\u00e4rts umbenennen ist nicht praktikabel. Bis dahin: Nummern langsam hochz\u00e4hlen, keine \u201eMarketing\u201c-Bumps.
+- Gilt f\u00fcr alle Projekte von Arno; bei Projekten, deren `v1.0.0` noch nicht vergeben ist, kann der Meilenstein direkt als `v1.0.0` markiert werden.
 - Tags/Releases macht Arno selbst via Web-UI; der Assistent liefert nur Release-Notes-Text und Version-Bump-PR.
 
 ## Arbeitsweise
