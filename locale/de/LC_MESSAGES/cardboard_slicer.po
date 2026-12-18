@@ -873,5 +873,6 @@ msgstr "--unfold: laesst die Hinweis-Striche weg, die ausserhalb der Facette pla
 msgid "Dropped {n} duplicate triangle(s) left by the nets' residual self-overlap."
 msgstr "{n} doppelte Dreieck(e) durch die Rest-Selbstueberlappung der Netze verworfen."
 
-msgid "--unfold: absolute cap for the net self-overlap in mm^2; the effective budget per net is the smaller of the percentage and this cap, so huge nets cannot hide a large uncuttable double coverage (default: 100)"
-msgstr "--unfold: absolute Obergrenze fuer die Netz-Selbstueberlappung in mm^2; das effektive Budget pro Netz ist das kleinerere von Prozentsatz und dieser Obergrenze, sodass grosse Netze keine grosse unschneidbare Doppelflaeche verbergen koennen (Standard: 100)"
+msgid "--unfold: absolute cap for the net self-overlap in mm^2; the effective budget per net is the smaller of the percentage and this cap, so huge nets cannot hide a large uncuttable double coverage (default: 20)"
+msgstr "--unfold: absolute Obergrenze fuer die Netz-Selbstueberlappung in mm^2; das effektive Budget pro Netz ist das kleinerere von Prozentsatz und dieser Obergrenze, sodass grosse Netze keine grosse unschneidbare Doppelflaeche verbergen koennen (Standard: 20)"
+
