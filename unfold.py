@@ -1242,7 +1242,10 @@ _STYLES = {
     "mountain": dict(stroke="#cc0000", width=0.1, dash="6,1.2,1,1.2"),
     "valley":  dict(stroke="#0066cc", width=0.1, dash="2,1.2"),
     "number":  dict(fill="#555555", size=2.5),
-    "tag":     dict(fill="#333333"),
+    # same grey as the numbers: both render on the UNFOLD_TEXT layer, so
+    # colour-based laser software (LightBurn & co.) gets ONE engraving
+    # layer instead of two
+    "tag":     dict(fill="#555555"),
 }
 
 
@@ -1314,8 +1317,13 @@ def _tag_svg(net: Net, dx: float, dy: float, rot: float,
 
 def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     """Write one sheet as grouped SVG: cuts (black), tabs (grey),
-    mountain folds (red dash-dot), valley folds (blue dashed), the
-    glue edge numbers and the net name/orientation tags."""
+    mountain folds (red dash-dot), valley folds (blue dashed) and the
+    UNFOLD_TEXT marks (glue edge numbers plus the net name/orientation
+    tags).
+
+    The groups are real SVG layers (inkscape:groupmode="layer") and
+    carry the same UNFOLD_* names as the DXF layers, so laser software
+    sees one identical layer vocabulary in both formats."""
     cuts, tabs, mtn, val, nums, tags = [], [], [], [], [], []
     for net, (dx, dy, rot) in sheet_nets:
         for poly in net.polys.values():
@@ -1359,19 +1367,23 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     def group(gid: str, items: list) -> str:
         if not items:
             return ""
-        return f'  <g id="{gid}">\n    ' + "\n    ".join(items) + "\n  </g>\n"
+        # a real SVG layer (not just a group): Inkscape shows it as an
+        # individual, hideable layer and the id matches the DXF layer name
+        return (f'  <g id="{gid}" inkscape:groupmode="layer" '
+                f'inkscape:label="{gid}">\n    '
+                + "\n    ".join(items) + "\n  </g>\n")
 
     svg = (f'<?xml version="1.0" encoding="UTF-8"?>\n'
            f'<svg xmlns="http://www.w3.org/2000/svg" '
+           f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
            f'width="{sheet_w}mm" height="{sheet_h}mm" '
            f'viewBox="0 0 {sheet_w} {sheet_h}">\n'
            f'  <g id="unfold">\n'
-           + group("cuts", cuts)
-           + group("tabs", tabs)
-           + group("fold-mountain", mtn)
-           + group("fold-valley", val)
-           + group("numbers", nums)
-           + group("net-tags", tags)
+           + group("UNFOLD_CUT", cuts)
+           + group("UNFOLD_TAB", tabs)
+           + group("UNFOLD_FOLD_MTN", mtn)
+           + group("UNFOLD_FOLD_VAL", val)
+           + group("UNFOLD_TEXT", nums + tags)
            + '  </g>\n</svg>\n')
     path.write_text(svg, encoding="utf-8")
 

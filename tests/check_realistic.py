@@ -91,10 +91,10 @@ def check_elephant() -> None:
             return
         for svg in svgs:
             text = svg.read_text(encoding="utf-8")
-            for group_id in ("cuts", "fold-mountain", "fold-valley",
-                             "numbers", "net-tags"):
-                if f'<g id="{group_id}">' not in text:
-                    fail(f"{svg.name}: no {group_id} group found")
+            for group_id in ("UNFOLD_CUT", "UNFOLD_FOLD_MTN",
+                             "UNFOLD_FOLD_VAL", "UNFOLD_TEXT"):
+                if f'<g id="{group_id}"' not in text:
+                    fail(f"{svg.name}: no {group_id} layer found")
         print(f"unfold: {len(svgs)} sheet(s) with cuts/folds/numbers/tags")
 
         # reconstruct round trip against the reduced reference
