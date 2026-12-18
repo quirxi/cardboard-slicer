@@ -119,13 +119,14 @@ class FontFloorTest(unittest.TestCase):
 def run_pass_with_near_blocker(boxes, cuts):
     """Run the annotator with a reserved box just below the edge.
 
-    The blocker occupies y in [-2, -0.5] across the full edge width,
-    so an outside number cannot use the two nearest offsets (1.5/2.5
-    mm) nor slide out from under it, and lands at the 4 mm offset -
-    far enough from the edge that a leader line is actually needed
-    (closer numbers already touch the edge)."""
-    blocker = np.array([[-100.0, -2.0], [100.0, -2.0],
-                        [100.0, -0.5], [-100.0, -0.5]])
+    The blocker hugs the edge from below (y in [-0.45, -0.05]) across
+    the full edge width, so an outside number cannot use the two
+    nearest offsets (1.5/2.5 mm) nor slide out from under it, and (at
+    the 2.0 mm label clearance) lands at the 4 mm offset - far enough
+    from the edge that a leader line is actually needed (closer
+    numbers already touch the edge)."""
+    blocker = np.array([[-100.0, -0.45], [100.0, -0.45],
+                        [100.0, -0.05], [-100.0, -0.05]])
     facet_list = [_FakeFacet(i) for i in range(len(boxes))]
     nets = [build_net(boxes)]
     vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])

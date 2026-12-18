@@ -747,6 +747,16 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
 TAB_DEPTH = 5.0     # tab depth in mm (configurable options come later)
 TAB_MIN_EDGE = 4.0  # skip tabs on shorter cut edges (nothing to glue on)
 
+# tab shrink steps of the collision ladder: a tab that would overlap
+# another tab or a foreign facet of its own net first moves to the
+# other side of its edge, then shrinks its base to 75 % and 50 %, and
+# is dropped only when even the smallest variant does not fit
+_TAB_BASE_SCALES = (1.0, 0.75, 0.5)
+
+# tabs closer than this overlap area are colliding (anything below is
+# pixel-noise from floating point touches along shared corners)
+_TAB_COLLISION_AREA = 0.01  # mm^2
+
 
 def _outward_dir(poly: Polygon, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
     """Unit vector perpendicular to the segment p1-p2 pointing AWAY from
@@ -766,17 +776,33 @@ def _outward_dir(poly: Polygon, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
     return np.array([-d[1], d[0]])
 
 
-def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
+def _tab_polygon(poly: Polygon, seg: tuple,
+                 base_scale: float = 1.0) -> Polygon | None:
     """Trapezoid glue tab attached to the segment seg, growing outward
     from poly: 45 degree bevels, depth clamped for short edges. None if
     the edge is too short to carry a tab or the tab would reach back
     into its own facet (possible on concave or holed facet boundaries,
-    where 'outward' at the edge midpoint is not outward everywhere)."""
+    where 'outward' at the edge midpoint is not outward everywhere).
+
+    `base_scale` (0 < s <= 1) shrinks the attachment base symmetrically
+    around the edge midpoint before the depth/inset math runs, so the
+    bevels stay 45 degrees on the shortened edge.
+    """
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
     length = float(np.linalg.norm(p2 - p1))
     if length < TAB_MIN_EDGE:
         return None
+    if base_scale < 1.0:
+        # pull both ends toward the midpoint, then work with the
+        # shortened base from here on
+        d0 = (p2 - p1) / length
+        shrink = (1.0 - base_scale) * 0.5 * length
+        p1 = p1 + d0 * shrink
+        p2 = p2 - d0 * shrink
+        length = float(np.linalg.norm(p2 - p1))
+        if length < TAB_MIN_EDGE:
+            return None
     d = (p2 - p1) / length
     out = _outward_dir(poly, p1, p2)
     depth = min(TAB_DEPTH, 0.35 * length)
@@ -792,6 +818,34 @@ def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
     return tab
 
 
+def _tab_fits(net: Net, tab: Polygon, fid: int, taken: list) -> bool:
+    """True when `tab` (attached to facet `fid` of `net`) overlaps
+    neither another already placed tab nor a foreign facet of the same
+    net beyond the tiny `_TAB_COLLISION_AREA` threshold.
+
+    `taken` holds (polygon, bounds) pairs of the net's placed tabs; the
+    axis-aligned bounds make the many candidate probes cheap (the exact
+    polygon intersection only runs on bbox hits).
+    """
+    tb = tab.bounds
+    for other, ob in taken:
+        if (ob[0] > tb[2] or ob[2] < tb[0]
+                or ob[1] > tb[3] or ob[3] < tb[1]):
+            continue
+        if tab.intersection(other).area > _TAB_COLLISION_AREA:
+            return False
+    for f, poly in net.polys.items():
+        if f == fid:
+            continue
+        fb = poly.bounds
+        if (fb[0] > tb[2] or fb[2] < tb[0]
+                or fb[1] > tb[3] or fb[3] < tb[1]):
+            continue
+        if tab.intersection(poly).area > _TAB_COLLISION_AREA:
+            return False
+    return True
+
+
 # inward offsets tried in order when placing an edge number: the number
 # sits INSIDE its own facet close to its edge (papercraft style); if
 # nothing fits, the search slides along the edge and widens, and only
@@ -803,6 +857,16 @@ _LABEL_OFFSETS = (1.5, 2.5, 4.0)
 # on lasered cardboard, so the font may shrink only down to this size
 # (from the 2.5 mm base that allows the 0.7 step but not 0.5)
 _MIN_LABEL_SIZE = 1.5
+
+
+def _label_gap(size: float) -> float:
+    """Minimum clearance between two number labels in mm.
+
+    2.0 mm at the full 2.5 mm font, 1.5 mm at the readability floor,
+    linear in between (so a shrunk label needs a bit less breathing
+    room than a full-size one, but never less than the floor itself).
+    """
+    return 1.5 + 0.5 * (size - _MIN_LABEL_SIZE)
 
 
 def _font_shrinks(size: float) -> tuple:
@@ -883,7 +947,16 @@ def _leader_start(pos, angle: float, number: int, size: float,
 def _boxes_overlap(a: np.ndarray, b: np.ndarray,
                    margin: float = 0.2) -> bool:
     """Exact overlap test for two convex rectangles (separating axis
-    theorem on both boxes' edge normals, with a small safety margin)."""
+    theorem on both boxes' edge normals).
+
+    With the default small `margin` this is a plain overlap test with a
+    tiny safety buffer. A larger `margin` turns it into a clearance
+    test: the boxes then count as separated only when they are more
+    than `margin` apart along SOME axis, which (because the projection
+    separation along any axis lower-bounds the euclidean point
+    distance) guarantees a euclidean clearance of at least `margin`
+    between the two boxes.
+    """
     for corners in (a, b):
         for i in range(len(corners)):
             edge = corners[(i + 1) % len(corners)] - corners[i]
@@ -904,14 +977,18 @@ def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
     box = _label_box(pos, angle, number, size)
     if not placed:
         return True
+    # minimum clearance to every already placed label (2.0 mm at the
+    # full font, 1.5 mm at the floor - see _label_gap)
+    gap = _label_gap(size)
     # cheap axis-aligned prefilter over all placed boxes at once (the
-    # exact SAT test below then only sees the few surviving pairs)
+    # exact SAT test below then only sees the few surviving pairs; a
+    # bbox separation of `gap` already proves the euclidean distance)
     P = np.asarray(placed)
     pb_min, pb_max = P.min(axis=1), P.max(axis=1)
     b_min, b_max = box.min(axis=0), box.max(axis=0)
-    sep = ((pb_min > b_max + 0.2).any(axis=1)
-           | (pb_max < b_min - 0.2).any(axis=1))
-    return not any(_boxes_overlap(box, other)
+    sep = ((pb_min > b_max + gap).any(axis=1)
+           | (pb_max < b_min - gap).any(axis=1))
+    return not any(_boxes_overlap(box, other, margin=gap)
                    for other in P[~sep])
 
 
@@ -1051,6 +1128,13 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     with the lower facet id - deterministic). Short edges get numbers
     but no tab (nothing to glue on).
 
+    Tabs never collide: each candidate tab is checked against every
+    other tab of its net and against the net's foreign facets, and on
+    a collision it walks a deterministic ladder - other side of the
+    edge first, then a shrunk base (75 %, 50 %), then the tab is
+    dropped (the edge keeps its number, so the glue pair stays
+    complete in the assembly guide).
+
     This is the UNIFIED annotation pass: every net gets its name, then
     - if label/mark modes are on - its name/orientation tag, and only
     then the edge numbers, all against ONE shared collision registry
@@ -1073,6 +1157,9 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     size = _STYLES["number"]["size"]
     # Net is a mutable dataclass (unhashable), so key candidates by id
     candidates: dict[int, list] = {}
+    # per-net registry of the placed tabs (polygon + bounds) for the
+    # tab collision ladder below
+    tab_taken: dict[int, list] = {}
     for number, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         edge_pts = vertices[[vi, vj]]
         segs = {}
@@ -1087,12 +1174,26 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             segs[fid] = seg_t
             candidates.setdefault(id(net), []).append(
                 (fid, seg_t, number))
-        # the tab goes on one deterministic side (lower facet id)
-        fid = min(ida, idb)
-        net = net_of[fid]
-        tab = _tab_polygon(net.polys[fid], segs[fid])
-        if tab is not None:
-            net.tabs.append((fid, tab, segs[fid], number))
+        # the tab goes on one deterministic side (lower facet id); on
+        # a collision it moves to the other side, then shrinks its
+        # base, and is dropped only as a last resort (the numbered
+        # edge still glues via its partner tab on the other net side)
+        for base_scale in _TAB_BASE_SCALES:
+            placed_tab = False
+            for fid in (min(ida, idb), max(ida, idb)):
+                net = net_of[fid]
+                tab = _tab_polygon(net.polys[fid], segs[fid], base_scale)
+                if tab is None:
+                    continue
+                taken = tab_taken.setdefault(id(net), [])
+                if not _tab_fits(net, tab, fid, taken):
+                    continue
+                net.tabs.append((fid, tab, segs[fid], number))
+                taken.append((tab, tab.bounds))
+                placed_tab = True
+                break
+            if placed_tab:
+                break
     # unified placement pass per net: tag block first, then the numbers
     # greedily from the longest to the shortest edge - all sharing one
     # collision registry, so no two annotations can end up on top of
