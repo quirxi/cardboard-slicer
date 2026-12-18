@@ -1448,6 +1448,14 @@ def build_parser() -> argparse.ArgumentParser:
                                "converted to extra cuts until the nets "
                                "stay below it (default: 1.0; 0 disables "
                                "the extra cuts)"))
+    parser.add_argument("--unfold-max-overlap-mm", type=float, default=100.0,
+                        metavar=_("MM"),
+                        help=_("--unfold: absolute cap for the net "
+                               "self-overlap in mm^2; the effective "
+                               "budget per net is the smaller of the "
+                               "percentage and this cap, so huge nets "
+                               "cannot hide a large uncuttable double "
+                               "coverage (default: 100)"))
     parser.add_argument("--reduce-faces", type=float, default=None,
                         metavar=_("PCT"),
                         # no literal % here: argparse %-formats help

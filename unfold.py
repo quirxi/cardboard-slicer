@@ -477,6 +477,19 @@ def flatten_component(root_fid: int, facets: list[Facet],
     return net
 
 
+def _overlap_budget(net: Net, max_overlap: float,
+                    max_overlap_mm: float) -> float:
+    """Effective self-overlap budget of one net (mm^2).
+
+    The smaller of the percentage of the net's own area and the
+    absolute mm^2 cap: a pure percentage lets huge nets hide enormous
+    double coverage (observed: teardrop-hollow kept 2275 mm^2 of
+    uncuttable overlap because 1 % of its 0.75 m^2 net is ~7500 mm^2;
+    physically every piece must be cuttable, so the cap wins)."""
+    return min(max_overlap * sum(p.area for p in net.polys.values()),
+               max_overlap_mm)
+
+
 def _net_conflicts(net: Net) -> list:
     """Exact self-overlap pairs of a net: (area, fid_a, fid_b), area > 0.
 
@@ -553,6 +566,7 @@ def _rebuild_net_folds(net: Net, facets: list[Facet], folds: list,
 
 def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
                    cuts: list, vertices: np.ndarray, max_overlap: float,
+                   max_overlap_mm: float = 100.0,
                    max_iter: int = 200) -> int:
     """Convert fold edges into extra cuts until the nets lie flat.
 
@@ -565,8 +579,10 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
     Greedy loop: score the candidate fold edges of the worst net by
     the total area of the overlap pairs they separate (the tree paths
     of the largest pairs are traced), cut the best-scoring edge,
-    repeat until EVERY net's overlap is below max_overlap (fraction
-    of that net's own area) or no overlapping pair is left. Every extra cut
+    repeat until EVERY net's overlap is below its budget (the smaller
+    of max_overlap - a fraction of that net's own area - and the
+    absolute max_overlap_mm cap, see _overlap_budget) or no
+    overlapping pair is left. Every extra cut
     later becomes a glued joint (tabs + edge numbers), so fewer,
     well-chosen cuts matter.
 
@@ -587,7 +603,8 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
             # net - a global sum would let one badly folded net hide
             # behind all the clean ones
             total = sum(a for a, _, _ in conflicts[id(net)])
-            return total - max_overlap * sum(p.area for p in net.polys.values())
+            return total - _overlap_budget(net, max_overlap,
+                                           max_overlap_mm)
 
         # dust-level overlap (sub-mm^2 slivers) never justifies a cut
         if all(_excess(net) <= 1e-3 for net in nets):
@@ -676,16 +693,18 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
 
 def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
                 max_overlap: float = 0.01,
+                max_overlap_mm: float = 100.0,
                 net_labels_mode: str = "outside",
                 orient_marks_mode: str = "outside",
                 leader_lines: bool = True):
     """Full pipeline: facets -> spanning tree -> nets (-> extra cuts).
 
     max_overlap: allowed self-overlap as a fraction of the net area;
-    more fold edges are converted to cuts until the nets stay below it
-    (0 disables the extra cuts). net_labels_mode / orient_marks_mode /
-    leader_lines configure the unified annotation pass (see
-    add_tabs_and_numbers).
+    more fold edges are converted to cuts until the nets stay below
+    the effective budget - the smaller of this fraction and the
+    absolute max_overlap_mm cap (0 as fraction disables the extra
+    cuts). net_labels_mode / orient_marks_mode / leader_lines
+    configure the unified annotation pass (see add_tabs_and_numbers).
 
     Returns (facets, nets, folds, cuts, face2facet, n_extra_cuts).
     """
@@ -714,7 +733,8 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
     n_extra = 0
     if max_overlap > 0:
         n_extra = reduce_overlap(nets, facets, folds, cuts,
-                                 mesh.vertices, max_overlap)
+                                 mesh.vertices, max_overlap,
+                                 max_overlap_mm)
     add_tabs_and_numbers(nets, facets, cuts, mesh.vertices,
                          net_labels_mode, orient_marks_mode, leader_lines)
     return facets, nets, folds, cuts, face2facet, n_extra
@@ -2242,6 +2262,7 @@ def run(args) -> None:
     facets, nets, folds, cuts, face2facet, n_extra = unfold_mesh(
         mesh, merge=not args.unfold_no_merge,
         max_overlap=args.unfold_max_overlap / 100.0,
+        max_overlap_mm=args.unfold_max_overlap_mm,
         net_labels_mode=args.unfold_net_labels,
         orient_marks_mode=args.unfold_orient_marks,
         leader_lines=not args.unfold_no_leader_lines)
