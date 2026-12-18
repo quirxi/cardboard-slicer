@@ -857,3 +857,12 @@ msgstr "Hinweis: Die versetzten Halbnuten füllen die Kreuzungen – an den Ber�
 
 msgid "OUTSIDE"
 msgstr "AUSSEN"
+
+msgid "Assembly guide"
+msgstr "Zusammenbau-Anleitung"
+
+msgid "Assembly guide written to {out}"
+msgstr "Zusammenbau-Anleitung geschrieben nach {out}"
+
+msgid "Glue edge pairs - the same number marks both sides of a glue edge."
+msgstr "Klebekanten-Paare – dieselbe Nummer markiert beide Seiten einer Klebekante."
