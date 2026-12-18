@@ -398,24 +398,31 @@ def verify(mesh, args) -> float:
     # only means the net could use more cuts or a bigger sheet.
     label_overlaps = 0
     labels_outside = 0
+    fold_crossings = 0
     for net in nets:
+        fold_ls = [unfold.LineString([p1, p2]) for p1, p2, _k in net.folds]
         boxes = []
         for fid, _seg, number, pos, angle, tsize in net.edge_numbers:
             boxes.append(unfold._label_box(np.asarray(pos, dtype=float),
                                            angle, number, tsize))
-            if not net.polys[fid].covers(unfold.Polygon(boxes[-1])):
+            box_poly = unfold.Polygon(boxes[-1])
+            if not net.polys[fid].covers(box_poly):
                 labels_outside += 1
+            if any(box_poly.intersects(fl) for fl in fold_ls):
+                fold_crossings += 1
         for i in range(len(boxes)):
             for j in range(i + 1, len(boxes)):
                 if unfold._boxes_overlap(boxes[i], boxes[j]):
                     label_overlaps += 1
     n_labels = sum(len(net.edge_numbers) for net in nets)
-    if label_overlaps:
-        print(f"NOTE: {label_overlaps} overlapping number label pair(s) "
-              f"of {n_labels} (dense net - placement fell back)")
+    if label_overlaps or fold_crossings:
+        print(f"NOTE: {label_overlaps} overlapping number label pair(s), "
+              f"{fold_crossings} label(s) crossing a fold line, of "
+              f"{n_labels} (dense net - placement fell back)")
     elif labels_outside:
         print(f"Labels: {n_labels} number label(s), no overlaps, "
-              f"{labels_outside} outside their facet (no inward room)")
+              f"{labels_outside} outside their facet (no inward room), "
+              f"none crossing a fold line")
     else:
         print(f"Labels: {n_labels} number label(s), no overlaps, "
               f"all inside their own facet")

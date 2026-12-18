@@ -830,7 +830,7 @@ def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
 
 
 def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
-                 placed: list) -> tuple:
+                 placed: list, avoid: list | None = None) -> tuple:
     """Greedy label placement for one edge number.
 
     Long edges are placed first (caller sorts). The label lives INSIDE
@@ -841,9 +841,13 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     increasing distance from the edge, then sliding along it in fixed
     steps. If the facet is too small the font shrinks in steps instead
     of giving up; only when even the smallest size has no inward room
-    does the label move to the outside of the edge (where line-
-clearance cannot be guaranteed) - a slightly ambiguous number is
-    better than a lost one.
+    does the label move to the outside of the edge. There the box may
+    cross lines of the net: when the caller passes `avoid` geometry
+    (the net's fold lines plus its other facets), the fallback first
+    tries spots clear of it - crossing a fold line would hide the fold
+    direction, crossing a cut edge makes the number ambiguous - and
+    only degrades to possibly-crossing spots when nothing clear fits
+    (a slightly ambiguous number is better than a lost one).
 
     Returns (position, angle, used_size) - the caller must draw the
     label at used_size and reserve its box at that size."""
@@ -879,20 +883,33 @@ clearance cannot be guaranteed) - a slightly ambiguous number is
                     if fits(pos):
                         return tuple(pos), angle, s
     # last resort: outside the facet (tiny/sliver facets). Containment
-    # is impossible there, so only the number-vs-number check applies.
-    for shrink in (1.0, 0.7, 0.5):
-        s = size * shrink
-        slide = 0.8 * s
-        n_steps = int(length / (2.0 * slide))
-        for offset in _LABEL_OFFSETS:
-            base = mid + out * offset
-            if _label_free(base, angle, number, s, placed):
-                return tuple(base), angle, s
-            for k in range(1, n_steps + 1):
-                for shift in (k * slide, -k * slide):
-                    pos = base + d * shift
-                    if _label_free(pos, angle, number, s, placed):
-                        return tuple(pos), angle, s
+    # is impossible there, so containment cannot be a constraint any
+    # more. With `avoid` geometry the strict tier first looks for spots
+    # clear of fold lines and other facets; the permissive tier (or the
+    # no-avoid call) accepts anything that keeps number-vs-number clear.
+    for strict in ((True, False) if avoid else (False,)):
+        for shrink in (1.0, 0.7, 0.5):
+            s = size * shrink
+            slide = 0.8 * s
+            n_steps = int(length / (2.0 * slide))
+
+            def free(pos, s=s, strict=strict) -> bool:
+                if not _label_free(pos, angle, number, s, placed):
+                    return False
+                if not strict:
+                    return True
+                box = Polygon(_label_box(pos, angle, number, s))
+                return not any(box.intersects(g) for g in avoid)
+
+            for offset in _LABEL_OFFSETS:
+                base = mid + out * offset
+                if free(base):
+                    return tuple(base), angle, s
+                for k in range(1, n_steps + 1):
+                    for shift in (k * slide, -k * slide):
+                        pos = base + d * shift
+                        if free(pos):
+                            return tuple(pos), angle, s
     return (tuple(mid + out * _LABEL_OFFSETS[0]), angle, size)
 
 
@@ -943,10 +960,16 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         cands.sort(
             key=lambda c: -float(np.linalg.norm(
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
+        # avoidance geometry for the outside-facet fallback: fold lines
+        # plus the other facets of this net (in the net frame)
+        fold_lines = [LineString([p1, p2]) for p1, p2, _k in net.folds]
         placed: list = []
         for fid, seg_t, number in cands:
+            avoid = fold_lines + [poly for f, poly in net.polys.items()
+                                  if f != fid]
             text_pos, angle, used = _place_label(net.polys[fid], seg_t,
-                                                 number, size, placed)
+                                                 number, size, placed,
+                                                 avoid)
             placed.append(_label_box(np.asarray(text_pos), angle,
                                      number, used))
             net.edge_numbers.append(

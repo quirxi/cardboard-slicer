@@ -99,6 +99,36 @@ class PlaceLabelTest(unittest.TestCase):
         self.assertTrue(strip.contains(box))
         self.assertLess(size, 2.5)
 
+    def test_outside_fallback_prefers_spots_clear_of_fold_lines(self):
+        # a sliver facet always falls back outside; without avoidance
+        # geometry the first outside spot (crossing the fold line just
+        # below the edge) wins - with the fold line passed via `avoid`,
+        # the placement must land on a spot that keeps it clear
+        from shapely.geometry import LineString
+        sliver = Polygon([(0, 0), (50, 0), (50, 0.4), (0, 0.4)])
+        fold = LineString([(-10, -2.0), (60, -2.0)])
+        pos_naive, angle_naive, size_naive = unfold._place_label(
+            sliver, ((10, 0), (40, 0)), 3, 2.5, [])
+        naive_box = Polygon(unfold._label_box(
+            np.asarray(pos_naive), angle_naive, 3, size_naive))
+        self.assertTrue(naive_box.intersects(fold))
+        pos, angle, size = unfold._place_label(
+            sliver, ((10, 0), (40, 0)), 3, 2.5, [], [fold])
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 3, size))
+        self.assertFalse(box.intersects(fold))
+
+    def test_outside_fallback_still_places_when_nothing_clear_fits(self):
+        # avoid geometry that blocks every outside spot: the permissive
+        # tier must still return a position (a crossing number beats a
+        # lost number)
+        sliver = Polygon([(0, 0), (50, 0), (50, 0.4), (0, 0.4)])
+        blocker = Polygon([(-100, -100), (100, -100), (100, 1.0),
+                           (-100, 1.0)])
+        pos, angle, size = unfold._place_label(
+            sliver, ((10, 0), (40, 0)), 3, 2.5, [], [blocker])
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 3, size))
+        self.assertTrue(box.intersects(blocker))
+
 
 if __name__ == "__main__":
     unittest.main()
