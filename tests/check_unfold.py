@@ -199,8 +199,8 @@ def verify_reconstruct(orig, rec_path: Path, max_bow: float,
 def verify(mesh, args, out_dir: Path) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
-    facets, nets, folds, cuts, face2facet, n_extra = unfold.unfold_mesh(
-        mesh, merge=merge)
+    facets, nets, folds, cuts, face2facet, (n_extra, _n_splits) = \
+        unfold.unfold_mesh(mesh, merge=merge)
 
     # --- 1. partition: every face exactly one facet, every facet used
     if len(face2facet) != len(mesh.faces):

@@ -163,6 +163,53 @@ class TabInwardLadderTest(unittest.TestCase):
         self.assertEqual(net.tabs[0][0], 0)  # lower facet id wins
         self.assertEqual(net.tabs[0][3], 1)
 
+class BlockedPairSplitTest(unittest.TestCase):
+    """_split_for_blocked_pair demotes the fold nearest the blocked
+    pair and carves one side off as a new net."""
+
+    def test_split_demotes_the_nearest_fold_and_separates_the_pair(self):
+        # two facets forming a 5 mm slot; the fold tree connects them
+        # along the slot mouth (30,13)-(40,13), the blocked glue pair
+        # is the lower slot wall (30,8)-(40,8)
+        lower = u_slot(13.0)
+        upper = Polygon([(30, 13), (40, 13), (40, 25), (30, 25)])
+        net = unfold.Net()
+        net.facets = [0, 1]
+        net.polys[0] = lower
+        net.polys[1] = upper
+        net.placement[0] = (np.eye(2), np.zeros(2))
+        net.placement[1] = (np.eye(2), np.zeros(2))
+        folds = [(0, 1, 2, 3)]   # world edge (30,13)-(40,13)
+        cuts = []
+        vertices = np.array([[0, 0, 0], [10, 0, 0], [30, 13, 0],
+                             [40, 13, 0]])
+        new_net = unfold._split_for_blocked_pair(
+            net, 0, 1, ((30.0, 8.0), (40.0, 8.0)),
+            [_FakeFacet(0), _FakeFacet(1)], folds, cuts, vertices)
+        self.assertIsNotNone(new_net)
+        # the fold became a cut pair, the net was split 1 + 1 and both
+        # halves keep facets with valid placement
+        self.assertEqual(len(folds), 0)
+        self.assertEqual(len(cuts), 1)
+        self.assertEqual(sorted(net.facets + new_net.facets), [0, 1])
+        self.assertTrue(net.facets and new_net.facets)
+        self.assertEqual(set(net.polys) == set(net.facets),
+                         set(new_net.polys) == set(new_net.facets))
+
+    def test_split_returns_none_for_cross_net_pairs(self):
+        # ida's facet is not part of the net at all -> no fold path
+        lower = u_slot(13.0)
+        net = unfold.Net()
+        net.facets = [0]
+        net.polys[0] = lower
+        net.placement[0] = (np.eye(2), np.zeros(2))
+        folds = []
+        cuts = []
+        vertices = np.array([[0, 0, 0], [10, 0, 0]])
+        self.assertIsNone(unfold._split_for_blocked_pair(
+            net, 0, 7, ((30.0, 8.0), (40.0, 8.0)),
+            [_FakeFacet(0), _FakeFacet(7)], folds, cuts, vertices))
+
 
 if __name__ == "__main__":
     unittest.main()

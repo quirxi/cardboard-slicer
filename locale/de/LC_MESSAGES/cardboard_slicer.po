@@ -876,3 +876,6 @@ msgstr "{n} doppelte Dreieck(e) durch die Rest-Selbstueberlappung der Netze verw
 msgid "--unfold: absolute cap for the net self-overlap in mm^2; the effective budget per net is the smaller of the percentage and this cap, so huge nets cannot hide a large uncuttable double coverage (default: 20)"
 msgstr "--unfold: absolute Obergrenze fuer die Netz-Selbstueberlappung in mm^2; das effektive Budget pro Netz ist das kleinerere von Prozentsatz und dieser Obergrenze, sodass grosse Netze keine grosse unschneidbare Doppelflaeche verbergen koennen (Standard: 20)"
 
+
+msgid "Blocked tabs: {n} net split(s) so blocked glue pairs got their tab room."
+msgstr "Blockierte Tabs: {n} Netz-Aufteilung(en), damit blockierte Klebepaare ihren Tab-Platz bekamen."
