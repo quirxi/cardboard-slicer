@@ -244,6 +244,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--unfold-no-nest` | `--unfold`: platziert die Netze im einfachen Regal-Layout von links nach rechts statt im echten Nesting (Debug-Hilfe) | aus |
 | `--unfold-net-labels` | `--unfold`: druckt den Netznamen (NET 01, NET 02, ...) in jedes Netz; `inside` spiegelt den Text, damit er lesbar ist, wenn das gefaltete Modell von innen betrachtet wird | outside |
 | `--unfold-orient-marks` | `--unfold`: fügt jedem Netz eine Orientierungsmarke hinzu (Dreieck plus das Wort AUSSEN), damit die bedruckte Seite nach außen zeigt; `inside` spiegelt die Marke | outside |
+| `--unfold-no-leader-lines` | `--unfold`: lässt die Hinweis-Striche weg, die außerhalb der Facette platzierte Nummern mit ihrer Kante verbinden (schmale Facetten ohne Platz innen); im Standard werden die dünnen gravierten Striche gezeichnet | aus |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
 | `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
 | `--reduce-to N` | Wie `--reduce-faces`, aber mit absolutem Ziel: reduziert das Mesh auf höchstens N Faces (z. B. 300 für ein Papercraft-Budget) und schreibt `INPUT-<n>f.stl`; nicht mit `--reduce-faces` kombinierbar | – |
@@ -592,6 +593,17 @@ unabhängig voneinander mit `--unfold-net-labels` /
 von innen betrachtet wird – die Außenseite bleibt sauber,
 `none` = aus). Die Marke überquert nie eine Schnitt- oder Falzlinie
 und entfällt, wenn keine Facette Platz bietet.
+
+Alle Beschriftungen teilen sich einen Platzierungs-Durchlauf: Der
+Marke-Block wird zuerst platziert, dann die Kantennummern gierig von
+der längsten Kante an – alle gegen eine gemeinsame Kollisionsliste,
+so dass Beschriftungen niemals überlappen können. Die Schrift schrumpft
+in Stufen, aber nie unter 1,5 mm (Lesbarkeitsgrenze für gravierten
+Karton). Nummern ohne Platz im Inneren wandern nach außerhalb ihrer
+Facette und bekommen einen dünnen gravierten Hinweis-Strich zurück zu
+ihrer Kante (`--unfold-no-leader-lines` unterdrückt die Striche); eine
+Nummer ohne freien Platz überhaupt bleibt ganz weg vom Bogen – ihr
+Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung.
 
 ![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
 

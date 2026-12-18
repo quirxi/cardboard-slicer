@@ -62,7 +62,7 @@ class BoxesOverlapTest(unittest.TestCase):
 class PlaceLabelTest(unittest.TestCase):
     def test_number_is_placed_inside_the_facet(self):
         square = Polygon([(0, 0), (40, 0), (40, 40), (0, 40)])
-        pos, angle, size = unfold._place_label(
+        pos, angle, size, _out = unfold._place_label(
             square, ((5, 0), (35, 0)), 7, 2.5, [])
         box = Polygon(unfold._label_box(np.asarray(pos), angle, 7, size))
         # hard constraint: the label never leaves its own facet
@@ -71,10 +71,10 @@ class PlaceLabelTest(unittest.TestCase):
 
     def test_second_number_does_not_overlap_the_first(self):
         square = Polygon([(0, 0), (40, 0), (40, 40), (0, 40)])
-        pos1, angle1, size1 = unfold._place_label(
+        pos1, angle1, size1, _out1 = unfold._place_label(
             square, ((5, 0), (35, 0)), 1, 2.5, [])
         placed = [unfold._label_box(np.asarray(pos1), angle1, 1, size1)]
-        pos2, angle2, size2 = unfold._place_label(
+        pos2, angle2, size2, _out2 = unfold._place_label(
             square, ((5, 40), (35, 40)), 2, 2.5, placed)
         self.assertFalse(
             unfold._boxes_overlap(placed[0],
@@ -83,21 +83,26 @@ class PlaceLabelTest(unittest.TestCase):
 
     def test_sliver_facet_falls_back_outside(self):
         sliver = Polygon([(0, 0), (50, 0), (50, 0.4), (0, 0.4)])
-        pos, angle, size = unfold._place_label(
+        pos, angle, size, out = unfold._place_label(
             sliver, ((10, 0), (40, 0)), 3, 2.5, [])
         box = Polygon(unfold._label_box(np.asarray(pos), angle, 3, size))
         # no inward room: the label must have moved outside the facet
         self.assertFalse(sliver.contains(box))
+        self.assertTrue(out)
 
     def test_shrinks_before_leaving_the_facet(self):
-        # a 2.5 mm tall strip cannot hold the full-size font (the label
-        # box is 3.0 mm tall), but the 50 % font fits
-        strip = Polygon([(0, 0), (50, 0), (50, 2.5), (0, 2.5)])
-        pos, angle, size = unfold._place_label(
+        # a 2.8 mm tall strip cannot hold the full-size font (the label
+        # box is 3.0 mm tall), but the 0.7 step (1.75 mm) fits - and the
+        # floor keeps that step legal (the old 50 % font at 1.25 mm no
+        # longer is)
+        strip = Polygon([(0, 0), (50, 0), (50, 2.8), (0, 2.8)])
+        pos, angle, size, out = unfold._place_label(
             strip, ((5, 0), (45, 0)), 4, 2.5, [])
         box = Polygon(unfold._label_box(np.asarray(pos), angle, 4, size))
         self.assertTrue(strip.contains(box))
+        self.assertFalse(out)
         self.assertLess(size, 2.5)
+        self.assertGreaterEqual(size, unfold._MIN_LABEL_SIZE)
 
     def test_outside_fallback_prefers_spots_clear_of_fold_lines(self):
         # a sliver facet always falls back outside; without avoidance
@@ -107,27 +112,40 @@ class PlaceLabelTest(unittest.TestCase):
         from shapely.geometry import LineString
         sliver = Polygon([(0, 0), (50, 0), (50, 0.4), (0, 0.4)])
         fold = LineString([(-10, -2.0), (60, -2.0)])
-        pos_naive, angle_naive, size_naive = unfold._place_label(
+        pos_naive, angle_naive, size_naive, _out_n = unfold._place_label(
             sliver, ((10, 0), (40, 0)), 3, 2.5, [])
         naive_box = Polygon(unfold._label_box(
             np.asarray(pos_naive), angle_naive, 3, size_naive))
         self.assertTrue(naive_box.intersects(fold))
-        pos, angle, size = unfold._place_label(
+        pos, angle, size, _out = unfold._place_label(
             sliver, ((10, 0), (40, 0)), 3, 2.5, [], [fold])
         box = Polygon(unfold._label_box(np.asarray(pos), angle, 3, size))
         self.assertFalse(box.intersects(fold))
 
-    def test_outside_fallback_still_places_when_nothing_clear_fits(self):
-        # avoid geometry that blocks every outside spot: the permissive
-        # tier must still return a position (a crossing number beats a
-        # lost number)
+    def test_returns_none_when_nothing_fits(self):
+        # avoid geometry that blocks every outside spot: no clear spot
+        # exists, so the placement gives up (None) and the caller omits
+        # the number - an omitted number beats an overlapping one
         sliver = Polygon([(0, 0), (50, 0), (50, 0.4), (0, 0.4)])
         blocker = Polygon([(-100, -100), (100, -100), (100, 1.0),
                            (-100, 1.0)])
-        pos, angle, size = unfold._place_label(
-            sliver, ((10, 0), (40, 0)), 3, 2.5, [], [blocker])
-        box = Polygon(unfold._label_box(np.asarray(pos), angle, 3, size))
-        self.assertTrue(box.intersects(blocker))
+        # a huge already-placed annotation collides with every outside
+        # spot the permissive tier could pick
+        huge = np.array([[-1000.0, -1000.0], [1000.0, -1000.0],
+                         [1000.0, 1000.0], [-1000.0, 1000.0]])
+        self.assertIsNone(unfold._place_label(
+            sliver, ((10, 0), (40, 0)), 3, 2.5, [huge], [blocker]))
+
+    def test_font_never_shrinks_below_the_readability_floor(self):
+        # the smallest strip that accepted the old 50 % font (1.25 mm)
+        # is too small now: the floor is 1.5 mm, so either a font of at
+        # least 1.5 mm fits inside or the label moves outside
+        strip = Polygon([(0, 0), (50, 0), (50, 1.3), (0, 1.3)])
+        pos, angle, size, out = unfold._place_label(
+            strip, ((5, 0), (45, 0)), 4, 2.5, [])
+        if not out:
+            self.assertGreaterEqual(size, unfold._MIN_LABEL_SIZE)
+        self.assertTrue(out)
 
 
 if __name__ == "__main__":

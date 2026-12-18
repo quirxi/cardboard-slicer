@@ -376,11 +376,16 @@ def verify(mesh, args, out_dir: Path) -> float:
         for _fid, _seg, number, _pos, _angle, _tsize in net.edge_numbers:
             numbers_per_cut.setdefault(number, []).append(net)
     no_tab = 0
+    partial_numbered = 0
     for k, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         sides = numbers_per_cut.get(k, [])
-        if len(sides) != 2:
-            fail(f"cut edge {k} has {len(sides)} numbered sides "
-                 f"(expected 2)")
+        if len(sides) > 2:
+            fail(f"cut edge {k} has {len(sides)} numbered sides (max 2)")
+        if len(sides) < 2:
+            # legitimate on tiny dense nets: the annotator omitted the
+            # number instead of printing an illegible overlap (the
+            # glue pair stays complete in the assembly guide)
+            partial_numbered += 1
         if tab_per_cut.get(k, 0) > 1:
             fail(f"cut edge {k} carries {tab_per_cut[k]} tabs (max 1)")
         if tab_per_cut.get(k, 0) == 0:
@@ -393,17 +398,22 @@ def verify(mesh, args, out_dir: Path) -> float:
             print("Fold kinds: all mountain (convex model) - ok")
     n_tabs = sum(len(net.tabs) for net in nets)
     print(f"Tabs: {n_tabs} tab(s) on {len(cuts)} cut edge(s) "
-          f"({no_tab} without - short or no room), every cut edge "
-          f"numbered on both sides")
+          f"({no_tab} without - short or no room), "
+          + (f"{partial_numbered} edge(s) with a missing number "
+             f"(omitted - see NOTE below)" if partial_numbered
+             else "every cut edge numbered on both sides"))
 
-    # --- 5c. label legibility (report-only): the greedy placement
-    # avoids number-on-number overlaps, but on very dense nets the
-    # fallback may still overlap - that must not fail the audit, it
-    # only means the net could use more cuts or a bigger sheet.
+    # --- 5c. label legibility: the unified annotator places tag and
+    # numbers against ONE collision registry, so overlapping number
+    # pairs or number-on-tag overlaps are engine bugs -> FAIL. Outside
+    # labels may still cross fold lines (leader-line fallback) and
+    # numbers may be omitted on tiny dense nets - reported as NOTE.
     label_overlaps = 0
     labels_outside = 0
     fold_crossings = 0
+    n_omitted = 0
     for net in nets:
+        n_omitted += net.omitted_numbers
         fold_ls = [unfold.LineString([p1, p2]) for p1, p2, _k in net.folds]
         boxes = []
         for fid, _seg, number, pos, angle, tsize in net.edge_numbers:
@@ -414,19 +424,32 @@ def verify(mesh, args, out_dir: Path) -> float:
                 labels_outside += 1
             if any(box_poly.intersects(fl) for fl in fold_ls):
                 fold_crossings += 1
+        if net.tag is not None:
+            tx, ty, tsize, name_text, side_msgid = net.tag[:5]
+            # the CLI run used the default (en) language, so the tag
+            # box width was computed with the untranslated side word
+            side_word = side_msgid or ""
+            total_w, half_h, _ncx, _tcx, _wcx = unfold._tag_metrics(
+                name_text, side_word, tsize)
+            boxes.append(np.array(
+                [[tx - total_w / 2, ty - half_h],
+                 [tx + total_w / 2, ty - half_h],
+                 [tx + total_w / 2, ty + half_h],
+                 [tx - total_w / 2, ty + half_h]]))
         for i in range(len(boxes)):
             for j in range(i + 1, len(boxes)):
                 if unfold._boxes_overlap(boxes[i], boxes[j]):
                     label_overlaps += 1
     n_labels = sum(len(net.edge_numbers) for net in nets)
-    if label_overlaps or fold_crossings:
-        print(f"NOTE: {label_overlaps} overlapping number label pair(s), "
-              f"{fold_crossings} label(s) crossing a fold line, of "
-              f"{n_labels} (dense net - placement fell back)")
-    elif labels_outside:
-        print(f"Labels: {n_labels} number label(s), no overlaps, "
-              f"{labels_outside} outside their facet (no inward room), "
-              f"none crossing a fold line")
+    if label_overlaps:
+        fail(f"{label_overlaps} overlapping annotation box(es) of "
+             f"{n_labels} labels - the unified annotator must keep "
+             f"numbers and tags apart")
+    if fold_crossings or labels_outside or n_omitted:
+        print(f"NOTE: {n_labels} number label(s), {labels_outside} "
+              f"outside their facet (leader-line fallback), "
+              f"{fold_crossings} crossing a fold line, "
+              f"{n_omitted} omitted (tiny dense net)")
     else:
         print(f"Labels: {n_labels} number label(s), no overlaps, "
               f"all inside their own facet")

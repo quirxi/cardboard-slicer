@@ -232,6 +232,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--unfold-no-nest` | `--unfold`: place the nets with the simple left-to-right shelf layout instead of the real nesting (debugging aid) | off |
 | `--unfold-net-labels` | `--unfold`: print the net name (NET 01, NET 02, ...) inside every net; `inside` mirrors the text so it reads correctly when the folded model is viewed from the inside | outside |
 | `--unfold-orient-marks` | `--unfold`: add an orientation mark (triangle plus the OUTSIDE word) to every net so the printed side is known to face outwards; `inside` mirrors the mark | outside |
+| `--unfold-no-leader-lines` | `--unfold`: omit the leader lines that connect numbers printed outside their facet to their edge (sliver facets with no inward room); by default the thin engraved lines are drawn | off |
 | `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
 | `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); standalone, or before `--unfold` to cut the nets from the low-poly model; not combinable with `--interlock` or `--reconstruct` | – |
 | `--reduce-to N` | Same as `--reduce-faces`, but with an absolute target: reduce the mesh to at most N faces (e.g. 300 for a papercraft budget) and write `INPUT-<n>f.stl`; not combinable with `--reduce-faces` | – |
@@ -566,6 +567,16 @@ on the sheet, `inside` = mirrored so it reads correctly when the folded
 model is viewed from the inside - keeps the outside clean,
 `none` = off). The tag never crosses a cut or fold line and is skipped
 when no facet offers room.
+
+All annotations share one placement pass: the tag block is placed
+first, then the edge numbers greedily from the longest edge, all
+against a single collision registry - annotations can never overlap
+each other. The font shrinks in steps but never below 1.5 mm (the
+readability floor for lasered cardboard). Numbers that find no inward
+room move outside their facet and get a thin engraved leader line back
+to their edge (`--unfold-no-leader-lines` omits the lines); a number
+that has no clear spot anywhere is left off the sheet entirely - its
+glue pair still appears in the assembly guide.
 
 ![Net tag with orientation mark](docs/images/unfold-tag.png)
 
