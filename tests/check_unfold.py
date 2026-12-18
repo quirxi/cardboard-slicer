@@ -113,12 +113,12 @@ def run_cli(model: Path, args, out_dir: Path) -> None:
         fail("CLI produced no unfold-*.svg sheets")
     for svg in svgs:
         text = svg.read_text(encoding="utf-8")
-        if '<g id="cuts">' not in text:
-            fail(f"{svg.name}: no cut group found")
-        if '<g id="fold-mountain">' not in text \
-                and '<g id="fold-valley">' not in text:
-            fail(f"{svg.name}: no fold groups found")
-        if '<g id="numbers">' not in text:
+        if '<g id="UNFOLD_CUT"' not in text:
+            fail(f"{svg.name}: no cut layer found")
+        if '<g id="UNFOLD_FOLD_MTN"' not in text \
+                and '<g id="UNFOLD_FOLD_VAL"' not in text:
+            fail(f"{svg.name}: no fold layers found")
+        if '<g id="UNFOLD_TEXT"' not in text:
             fail(f"{svg.name}: no edge numbers found")
     print(f"CLI: {len(svgs)} sheet(s) written")
 

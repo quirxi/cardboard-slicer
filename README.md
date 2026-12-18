@@ -31,6 +31,7 @@ A German version of this document is available in [README-de.md](README-de.md).
   - [Verify the reconstruction automatically](#verify-the-reconstruction-automatically)
   - [Color convention for laser software](#color-convention-for-laser-software)
 - [Unfold mode (papercraft nets)](#unfold-mode-papercraft-nets)
+  - [Layers and colors for the laser](#layers-and-colors-for-the-laser)
   - [Verify by folding back](#verify-by-folding-back)
 - [Cutting notes](#cutting-notes)
 - [Translations (i18n)](#translations-i18n)
@@ -565,6 +566,30 @@ model is viewed from the inside - keeps the outside clean,
 when no facet offers room.
 
 ![Net tag with orientation mark](docs/images/unfold-tag.png)
+
+<a id="layers-and-colors-for-the-laser"></a>
+### Layers and colors for the laser
+
+Both SVG and DXF export use the same five named layers, so software that works
+with layers (Inkscape, RDWorks, ...) and software that assigns operations by
+color (LightBurn & co.) see the same structure:
+
+| Layer | Content | Typical operation |
+|---|---|---|
+| `UNFOLD_CUT` (black) | net outlines and holes | Cut, full power |
+| `UNFOLD_TAB` (grey `#888888`) | glue tabs (they are cut too!) | Cut, full power |
+| `UNFOLD_FOLD_MTN` (red `#cc0000`) | mountain folds | Score, low power |
+| `UNFOLD_FOLD_VAL` (blue `#0066cc`) | valley folds | Score, low power (or skip and crease by hand) |
+| `UNFOLD_TEXT` (grey `#555555`) | edge numbers, net names, orientation marks | Engrave, low power |
+
+In practice you only need **three** power settings (cut / score / engrave):
+assign the same operation to `UNFOLD_CUT` + `UNFOLD_TAB` and to
+`UNFOLD_FOLD_MTN` + `UNFOLD_FOLD_VAL`. The tabs and fold lines are separate
+layers anyway, so you can still treat them differently (e.g. leave the valley
+folds unscored and crease them by hand, or turn a layer off to cut test
+pieces). In the SVG the groups are real layers (visible/hideable in Inkscape);
+in the DXF they are DXF layers. Numbers and tags share one grey, so
+color-based software gets exactly one engraving layer for all text.
 
 Realistic material beyond the synthetic meshes: `tests/met-*` holds
 three photogrammetry scans published by The Metropolitan Museum of Art

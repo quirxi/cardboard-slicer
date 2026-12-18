@@ -31,6 +31,7 @@ Die englische Original-Dokumentation findest du in [README.md](README.md).
   - [Die Rekonstruktion automatisch überprüfen](#die-rekonstruktion-automatisch-überprüfen)
   - [Farbkonvention für Lasersoftware](#farbkonvention-für-lasersoftware)
 - [Unfold-Modus (Papercraft-Netze)](#unfold-modus-papercraft-netze)
+  - [Layer und Farben für den Laser](#layer-und-farben-für-den-laser)
   - [Rückfalten als Prüfung](#rückfalten-als-prüfung)
 - [Hinweise für den Zusammenschnitt](#hinweise-für-den-zusammenschnitt)
 - [Übersetzungen (i18n)](#übersetzungen-i18n)
@@ -590,6 +591,31 @@ von innen betrachtet wird – die Außenseite bleibt sauber,
 und entfällt, wenn keine Facette Platz bietet.
 
 ![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
+
+<a id="layer-und-farben-für-den-laser"></a>
+### Layer und Farben für den Laser
+
+SVG- und DXF-Export verwenden dieselben fünf benannten Layer, sodass Software
+mit Layer-Verständnis (Inkscape, RDWorks, …) und Software, die Vorgänge per
+Farbe zuordnet (LightBurn & Co.), dieselbe Struktur sehen:
+
+| Layer | Inhalt | Typische Operation |
+|---|---|---|
+| `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher | Schneiden, volle Leistung |
+| `UNFOLD_TAB` (grau `#888888`) | Klebelaschen (werden auch geschnitten!) | Schneiden, volle Leistung |
+| `UNFOLD_FOLD_MTN` (rot `#cc0000`) | Bergfalten | Ritzen, geringe Leistung |
+| `UNFOLD_FOLD_VAL` (blau `#0066cc`) | Talfalten | Ritzen, geringe Leistung (oder weglassen und von Hand knicken) |
+| `UNFOLD_TEXT` (grau `#555555`) | Kantennummern, Netznamen, Orientierungsmerkmale | Gravur, geringe Leistung |
+
+In der Praxis brauchst du nur **drei** Leistungseinstellungen (Schneiden /
+Ritzen / Gravur): `UNFOLD_CUT` + `UNFOLD_TAB` und `UNFOLD_FOLD_MTN` +
+`UNFOLD_FOLD_VAL` bekommen jeweils dieselbe Operation zugewiesen. Laschen und
+Falzlinien sind trotzdem eigene Layer, damit du sie bei Bedarf anders behandeln
+kannst (z. B. Talfalten nicht ritzen und nur von Hand knicken, oder einen Layer
+abschalten, um ein Teststück zu schneiden). Im SVG sind die Gruppen echte Layer
+(in Inkscape ein-/ausblendbar), im DXF sind es DXF-Layer. Nummern und Marken
+teilen sich ein Grau, damit Farb-basierte Software genau einen Gravur-Layer für
+allen Text erhält.
 
 Realistisches Material jenseits der synthetischen Meshes: `tests/met-*`
 enthält drei Photogrammetrie-Scans, die The Metropolitan Museum of Art
