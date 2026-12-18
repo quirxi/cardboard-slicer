@@ -2023,6 +2023,74 @@ def _weld_vertices(verts: np.ndarray, faces: np.ndarray,
     return means, faces[keep]
 
 
+def _dedup_faces(faces: np.ndarray) -> np.ndarray:
+    """Keep the first copy of every face (same 3 vertex indices).
+
+    Residual self-overlap of a strongly curved net puts the same
+    surface patch twice into the reconstruction; both copies weld onto
+    the same original vertices (meta v2 indices), so identical index
+    triples mark them as duplicates. The first copy keeps the
+    fold-back orientation; later copies - often with flipped winding,
+    which viewers render as black "holes" - are dropped."""
+    if len(faces) == 0:
+        return faces
+    _u, first = np.unique(np.sort(faces, axis=1), axis=0,
+                          return_index=True)
+    return faces[np.sort(first)]
+
+
+def _consistent_winding(faces: np.ndarray) -> np.ndarray:
+    """Make the face orientation consistent over shared (2-face) edges.
+
+    Breadth-first propagation from one seed per connected component: a
+    neighbour reached across an edge is flipped when it traverses that
+    edge in the SAME direction as the face it was reached from (after
+    that face's own accumulated flip). Only exactly-2-face edges
+    propagate; boundary and non-manifold edges are left alone.
+
+    Returns the face array with flipped faces reversed in place."""
+    n = len(faces)
+    if n == 0:
+        return faces
+    edge_faces: dict[tuple[int, int], list[int]] = {}
+    flist = faces.tolist()
+    for fi, (a, b, c) in enumerate(flist):
+        for u, v in ((a, b), (b, c), (c, a)):
+            edge_faces.setdefault((min(u, v), max(u, v)), []).append(fi)
+    flip = np.zeros(n, dtype=bool)
+    visited = np.zeros(n, dtype=bool)
+    for seed in range(n):
+        if visited[seed]:
+            continue
+        visited[seed] = True
+        stack = [seed]
+        while stack:
+            fi = stack.pop()
+            f = flist[fi]
+            directed = [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])]
+            if flip[fi]:
+                directed = [(v, u) for u, v in directed]
+            for u, v in directed:
+                lst = edge_faces.get((min(u, v), max(u, v)), [])
+                if len(lst) != 2:
+                    continue
+                other = lst[0] if lst[1] == fi else lst[1]
+                if visited[other] or other == fi:
+                    continue
+                # the neighbour must traverse the shared edge opposite
+                # to this face's effective direction
+                g = flist[other]
+                flip[other] = (u, v) in ((g[0], g[1]), (g[1], g[2]),
+                                         (g[2], g[0]))
+                visited[other] = True
+                stack.append(other)
+    if not flip.any():
+        return faces
+    out = np.array(faces, dtype=faces.dtype, copy=True)
+    out[flip] = out[flip][:, ::-1]
+    return out
+
+
 def reconstruct_run(args, model_out, meta_path) -> None:
     """Rebuild the 3D model from unfolded sheets (called from
     slicer.main when --reconstruct finds unfold-meta.json).
@@ -2130,11 +2198,26 @@ def reconstruct_run(args, model_out, meta_path) -> None:
     # creates keeps the surface closed)
     good = ((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2])
             & (faces[:, 0] != faces[:, 2]))
+    faces = faces[good]
     if not all(t is not None for t in tri_ids):
-        uverts, faces = _weld_vertices(uverts, faces[good])
+        uverts, faces = _weld_vertices(uverts, faces)
+    # the unfold may contain the same surface twice where a strongly
+    # curved net still overlaps itself after the extra-cut resolution:
+    # both copies weld onto the same original vertices (meta v2), so
+    # they show up as duplicate faces - often with flipped winding,
+    # which viewers render as black "holes". Keep the first copy of
+    # each face, then propagate one consistent winding (local flips
+    # only, no trimesh repair pass)
+    n_before = len(faces)
+    faces = _dedup_faces(faces)
+    n_dups = n_before - len(faces)
+    faces = _consistent_winding(faces)
     mesh = trimesh.Trimesh(vertices=uverts, faces=faces,
                            process=False)
     mesh.remove_unreferenced_vertices()
+    if n_dups:
+        print(_("Dropped {n} duplicate triangle(s) left by the nets' "
+                "residual self-overlap.").format(n=n_dups))
 
     ext = model_out.suffix.lower()
     if ext not in (".stl", ".obj", ".ply"):

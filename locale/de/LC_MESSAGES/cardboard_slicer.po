@@ -869,3 +869,6 @@ msgstr "Klebekanten-Paare – dieselbe Nummer markiert beide Seiten einer Klebek
 
 msgid "--unfold: omit the leader lines that connect numbers printed outside their facet to their edge; by default the lines are drawn"
 msgstr "--unfold: laesst die Hinweis-Striche weg, die ausserhalb der Facette platzierte Nummern mit ihrer Kante verbinden (Standard: die Striche werden gezeichnet)"
+
+msgid "Dropped {n} duplicate triangle(s) left by the nets' residual self-overlap."
+msgstr "{n} doppelte Dreieck(e) durch die Rest-Selbstueberlappung der Netze verworfen."
