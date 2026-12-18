@@ -595,6 +595,18 @@ und entfällt, wenn keine Facette Platz bietet.
 
 ![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
 
+<a id="zusammenbau-anleitung"></a>
+### Zusammenbau-Anleitung
+
+Neben den Bögen schreibt der Unfold-Modus immer `unfold-guide.svg` –
+eine druckbare Zusammenbau-Anleitung in A4-Breite mit einer Miniatur
+jedes Netzes und der Liste der Klebekanten-Paare. Dieselbe Kantennummer
+markiert beide Seiten einer Klebekante (Pepakura-Konvention): Steht dort
+`7 · NET 02 ↔ NET 05`, gehören die beiden mit 7 nummerierten Kanten auf
+den Netzen von NET 02 und NET 05 zusammen und werden verklebt. Die
+Seitenhöhe wächst mit der Anzahl der Netze und Paare, damit ein Browser
+oder Inkscape bei Bedarf mehrere Seiten im Maßstab 100 % druckt.
+
 <a id="layer-und-farben-für-den-laser"></a>
 ### Layer und Farben für den Laser
 
