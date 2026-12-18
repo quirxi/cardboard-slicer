@@ -85,9 +85,16 @@ def check_elephant() -> None:
             fail(f"unfold CLI failed ({proc.returncode}):\n"
                  f"{proc.stdout}\n{proc.stderr}")
             return
-        svgs = sorted(unfold_dir.glob("unfold-*.svg"))
+        svgs = sorted(p for p in unfold_dir.glob("unfold-*.svg")
+                      if p.name != "unfold-guide.svg")
         if not svgs:
             fail("unfold CLI produced no unfold-*.svg sheets")
+            return
+        # the assembly guide is a printable overview, not a laser sheet:
+        # only require its existence here, the sheet checks run on the
+        # real sheets
+        if not (unfold_dir / "unfold-guide.svg").is_file():
+            fail("unfold CLI did not write unfold-guide.svg")
             return
         for svg in svgs:
             text = svg.read_text(encoding="utf-8")

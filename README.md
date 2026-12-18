@@ -569,6 +569,18 @@ when no facet offers room.
 
 ![Net tag with orientation mark](docs/images/unfold-tag.png)
 
+<a id="assembly-guide"></a>
+### Assembly guide
+
+Next to the sheets the unfold mode always writes `unfold-guide.svg` - a
+printable A4-width assembly guide with a thumbnail of every net and the
+list of glue edge pairs. The same edge number marks both sides of a
+glue edge (Pepakura convention), so `7 · NET 02 ↔ NET 05` in the list
+means: glue the two edges numbered 7 on the NET 02 and NET 05 nets
+together. The page height grows with the number of nets and pairs, so a
+browser or Inkscape prints it at 100 % scale over multiple pages if
+needed.
+
 <a id="layers-and-colors-for-the-laser"></a>
 ### Layers and colors for the laser
 

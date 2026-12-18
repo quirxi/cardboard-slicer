@@ -1517,6 +1517,89 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     doc.saveas(path)
 
 
+def _esc(text: str) -> str:
+    """Escape a string for use inside SVG text elements."""
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def export_guide(path, nets: list[Net], cuts: list) -> None:
+    """Write the assembly guide sheet next to the nets.
+
+    A plain printable SVG (not a laser sheet): a thumbnail of every
+    net plus the list of glue pairs - which edge number joins which
+    two nets (same number marks both sides of a glue edge, Pepakura
+    convention). Everything comes from data the unfold already has:
+    net outlines, net names and the cut-edge facet pairs.
+
+    The page width is A4 (210 mm); the height grows with the number of
+    nets and glue pairs so a browser or Inkscape can print it at 100 %
+    scale over multiple pages if needed."""
+    fid2net = {fid: net.name for net in nets for fid in net.facets}
+    pairs = [(k, fid2net[ida], fid2net[idb])
+             for k, (ida, idb, _vi, _vj) in enumerate(cuts, start=1)]
+
+    margin = 12.0
+    page_w = 210.0
+    cell_w, cell_h, cell_gap = 44.0, 34.0, 4.0
+    name_h = 5.0
+    cols = max(1, int((page_w - 2 * margin + cell_gap)
+                      // (cell_w + cell_gap)))
+    grid_rows = -(-len(nets) // cols) if nets else 0
+    pair_cols = 2 if len(pairs) > 40 else 1
+    pair_row_h = 5.0
+    header_h = 20.0
+    height = (margin + header_h + grid_rows * (cell_h + cell_gap)
+              + 10.0 + -(-len(pairs) // pair_cols) * pair_row_h + margin)
+
+    svg = [f'<?xml version="1.0" encoding="UTF-8"?>\n'
+           f'<svg xmlns="http://www.w3.org/2000/svg" '
+           f'width="{page_w:g}mm" height="{height:g}mm" '
+           f'viewBox="0 0 {page_w:g} {height:g}">\n']
+    text = 'font-family="sans-serif" fill="#555555"'
+    svg.append(f'  <text x="{margin}" y="{margin + 5}" font-size="7" '
+               f'{text}>{_esc(_("Assembly guide"))}</text>\n')
+    svg.append(f'  <text x="{margin}" y="{margin + 11}" font-size="3.5" '
+               f'{text}>{_esc(_("Glue edge pairs - the same number marks "
+                                 "both sides of a glue edge."))}</text>\n')
+
+    # net thumbnails: outline scaled into its cell, y flipped (SVG is
+    # y-down, the net frame is y-up)
+    for i, net in enumerate(nets):
+        row, col = divmod(i, cols)
+        cx = margin + col * (cell_w + cell_gap)
+        cy = margin + header_h + row * (cell_h + cell_gap)
+        poly = net_outline(net)
+        minx, miny, maxx, maxy = poly.bounds
+        w = max(maxx - minx, 1e-9)
+        h = max(maxy - miny, 1e-9)
+        s = min((cell_w - 6.0) / w, (cell_h - name_h - 4.0) / h, 1.5)
+        ox = cx + (cell_w - w * s) / 2.0
+        oy = cy + (cell_h - name_h - h * s) / 2.0
+
+        def pt(x: float, y: float) -> str:
+            return f"{ox + (x - minx) * s:.2f},{oy + (maxy - y) * s:.2f}"
+
+        for ring in [poly.exterior, *poly.interiors]:
+            pts = " ".join(pt(x, y) for x, y in ring.coords)
+            svg.append(f'  <polyline points="{pts}" fill="none" '
+                       f'stroke="#000000" stroke-width="0.2"/>\n')
+        svg.append(f'  <text x="{cx + cell_w / 2:.1f}" '
+                   f'y="{cy + cell_h - 1.5:.1f}" font-size="3.5" '
+                   f'text-anchor="middle" {text}>{_esc(net.name)}</text>\n')
+
+    # glue pair list, two columns when it gets long
+    y0 = margin + header_h + grid_rows * (cell_h + cell_gap) + 10.0
+    col_w = (page_w - 2 * margin) / pair_cols
+    for j, (k, a, b) in enumerate(pairs):
+        row, col = divmod(j, pair_cols)
+        svg.append(f'  <text x="{margin + col * col_w:.1f}" '
+                   f'y="{y0 + row * pair_row_h:.1f}" font-size="3.2" '
+                   f'{text}>{k} · {_esc(a)} ↔ {_esc(b)}</text>\n')
+    svg.append('</svg>\n')
+    path.write_text("".join(svg), encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # reconstruction metadata (--reconstruct reads this back)
 # ---------------------------------------------------------------------------
@@ -1979,6 +2062,13 @@ def run(args) -> None:
             n_files += 1
             print(_("Sheet {k}: {n} net(s) -> {out}").format(
                 k=k, n=len(sheet_nets), out=out))
+    # assembly guide: a printable overview sheet next to the laser
+    # sheets - net thumbnails plus the glue pair list (cheap, and the
+    # sheet numbers alone don't tell you where a net belongs or which
+    # pairs to work through)
+    export_guide(args.output_dir / "unfold-guide.svg", nets, cuts)
+    print(_("Assembly guide written to {out}").format(
+        out=args.output_dir / "unfold-guide.svg"))
     # reconstruction metadata: lets --reconstruct fold the nets back
     # into the 3D model without the original mesh
     _write_meta(args.output_dir / META_NAME, mesh, facets, nets, folds,
