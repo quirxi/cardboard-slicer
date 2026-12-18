@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -116,11 +116,39 @@ class FontFloorTest(unittest.TestCase):
             self.assertGreaterEqual(s, unfold._MIN_LABEL_SIZE)
 
 
+def run_pass_with_near_blocker(boxes, cuts):
+    """Run the annotator with a reserved box just below the edge.
+
+    The blocker occupies y in [-2, -0.5] across the full edge width,
+    so an outside number cannot use the two nearest offsets (1.5/2.5
+    mm) nor slide out from under it, and lands at the 4 mm offset -
+    far enough from the edge that a leader line is actually needed
+    (closer numbers already touch the edge)."""
+    blocker = np.array([[-100.0, -2.0], [100.0, -2.0],
+                        [100.0, -0.5], [-100.0, -0.5]])
+    facet_list = [_FakeFacet(i) for i in range(len(boxes))]
+    nets = [build_net(boxes)]
+    vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+    real_place = unfold._place_label
+
+    def place_with_blocker(poly, seg, number, size, placed, avoid=None):
+        return real_place(poly, seg, number, size,
+                          [blocker] + list(placed), avoid)
+
+    unfold._place_label = place_with_blocker
+    try:
+        unfold.add_tabs_and_numbers(nets, facet_list, cuts, vertices)
+    finally:
+        unfold._place_label = real_place
+    return nets[0]
+
+
 class LeaderLineTest(unittest.TestCase):
     def test_outside_number_gets_a_leader_line(self):
         # sliver facet: the number cannot fit inside, so it moves
-        # outside and (default) gets a leader line to its edge midpoint
-        net = run_pass([(0, 0, 50, 0.4)], [(0, 0, 0, 1)])
+        # outside and (default) gets a leader line pointing at the
+        # point of its own edge nearest the digits
+        net = run_pass_with_near_blocker([(0, 0, 50, 0.4)], [(0, 0, 0, 1)])
         self.assertTrue(net.edge_numbers)
         self.assertTrue(net.leaders)
         (_fx, _fy), (_mx, my) = net.leaders[0]
@@ -133,6 +161,41 @@ class LeaderLineTest(unittest.TestCase):
         self.assertTrue(net.edge_numbers)
         self.assertEqual(net.leaders, [])
 
+    def test_leader_start_helper_keeps_the_gap(self):
+        # number slid along its edge, midpoint far to the left: the
+        # start point must sit on the label box boundary + 1 mm gap
+        pos, angle, number, size = (25.0, -1.5), 0.0, 686, 2.5
+        target = (5.0, 0.0)
+        start = unfold._leader_start(pos, angle, number, size, target)
+        self.assertIsNotNone(start)
+        box = Polygon(unfold._label_box(np.asarray(pos), angle,
+                                        number, size))
+        sx, sy = start
+        for corner in box.exterior.coords:
+            self.assertGreaterEqual(
+                float(np.linalg.norm(np.array([sx, sy])
+                                     - np.array(corner))), 1.0 - 1e-6,
+                "leader start closer than the 1 mm gap")
+
+    def test_leader_start_none_when_number_abuts_the_edge(self):
+        # the label box (half width 1.5 at full size) already reaches
+        # the edge midpoint 1.5 mm away: a leader would be pointless
+        self.assertIsNone(unfold._leader_start(
+            (5.0, -1.5), 0.0, 1, 2.5, (5.0, 0.0)))
+
+    def test_recorded_leaders_start_outside_all_digits(self):
+        net = run_pass_with_near_blocker([(0, 0, 50, 0.4)],
+                                         [(0, 0, 0, 1)] * 2)
+        self.assertTrue(net.leaders)
+        boxes = [Polygon(unfold._label_box(np.asarray(pos, dtype=float),
+                                           angle, number, size))
+                 for _fid, _seg, number, pos, angle, size
+                 in net.edge_numbers]
+        for (fx, fy), _mid in net.leaders:
+            for box in boxes:
+                self.assertFalse(box.covers(Point([fx, fy])),
+                                 "leader starts inside the digits")
+
     def test_inside_number_gets_no_leader(self):
         net = run_pass([(0, 0, 60, 60)], [(0, 0, 0, 1)])
         for fid, _seg, number, pos, angle, size in net.edge_numbers:
@@ -142,6 +205,32 @@ class LeaderLineTest(unittest.TestCase):
                 self.assertEqual(net.leaders, [])
                 return
         self.fail("expected at least one number inside the facet")
+
+    def test_later_number_on_a_leader_path_drops_the_line(self):
+        # regression: a number placed AFTER an outside label knows
+        # boxes, not lines, and can land on the leader's path - the
+        # line must be skipped instead of running through the digits
+        nets = [build_net([(0, 0, 50, 0.4)])]
+        facet_list = [_FakeFacet(0)]
+        vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+        real_place = unfold._place_label
+
+        def forced_place(_poly, seg, number, _size, _placed, avoid=None):
+            # number 1 far from the edge (its leader drops from
+            # y = -1.5 to its edge anchor), number 2 right on that path
+            if number == 1:
+                return (5.0, -4.0), 0.0, 2.5, True
+            return (5.0, -0.5), 0.0, 2.5, True
+
+        unfold._place_label = forced_place
+        try:
+            unfold.add_tabs_and_numbers(
+                nets, facet_list, [(0, 0, 0, 1)] * 2, vertices)
+        finally:
+            unfold._place_label = real_place
+        self.assertEqual({t[2] for t in nets[0].edge_numbers}, {1, 2})
+        self.assertEqual(nets[0].leaders, [],
+                         "leader must not run through other digits")
 
 
 class OmissionTest(unittest.TestCase):
