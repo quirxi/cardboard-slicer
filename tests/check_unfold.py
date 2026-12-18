@@ -412,6 +412,8 @@ def verify(mesh, args, out_dir: Path) -> float:
     labels_outside = 0
     fold_crossings = 0
     n_omitted = 0
+    leader_crossings = 0
+    n_leaders = 0
     for net in nets:
         n_omitted += net.omitted_numbers
         fold_ls = [unfold.LineString([p1, p2]) for p1, p2, _k in net.folds]
@@ -440,16 +442,30 @@ def verify(mesh, args, out_dir: Path) -> float:
             for j in range(i + 1, len(boxes)):
                 if unfold._boxes_overlap(boxes[i], boxes[j]):
                     label_overlaps += 1
+        # leader lines must keep their distance to every annotation
+        # box: _leader_start() starts them one gap outside the own
+        # number box, so any box hit is an engine bug -> FAIL
+        n_leaders += len(net.leaders)
+        for (fx, fy), (mx, my) in net.leaders:
+            seg = unfold.LineString([(fx, fy), (mx, my)])
+            for box in boxes:
+                if seg.intersects(unfold.Polygon(box)):
+                    leader_crossings += 1
     n_labels = sum(len(net.edge_numbers) for net in nets)
     if label_overlaps:
         fail(f"{label_overlaps} overlapping annotation box(es) of "
              f"{n_labels} labels - the unified annotator must keep "
              f"numbers and tags apart")
-    if fold_crossings or labels_outside or n_omitted:
+    if leader_crossings:
+        fail(f"{leader_crossings} leader line(s) of {n_leaders} cross "
+             f"an annotation box - leaders must start one gap "
+             f"outside the digits and point at the edge")
+    if (fold_crossings or labels_outside or n_omitted or n_leaders):
         print(f"NOTE: {n_labels} number label(s), {labels_outside} "
               f"outside their facet (leader-line fallback), "
               f"{fold_crossings} crossing a fold line, "
-              f"{n_omitted} omitted (tiny dense net)")
+              f"{n_omitted} omitted (tiny dense net), "
+              f"{n_leaders} leader line(s) checked")
     else:
         print(f"Labels: {n_labels} number label(s), no overlaps, "
               f"all inside their own facet")

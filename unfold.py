@@ -824,6 +824,42 @@ def _label_box(pos: np.ndarray, angle: float, number: int,
                                     (1.0, 1.0), (-1.0, 1.0))])
 
 
+def _leader_start(pos, angle: float, number: int, size: float,
+                  target, gap: float = 1.0) -> tuple | None:
+    """Point where a leader line leaves its number's label box.
+
+    The line runs from the box boundary (+ `gap`) toward `target` (the
+    edge midpoint), so it never touches the digits - starting it at the
+    number's centre made it run straight through the glyphs. Returns
+    the (x, y) start point in the net frame, or None when the number
+    already abuts the edge midpoint (box + gap reaches past it): the
+    digits touch the edge anyway, so a leader would be pointless."""
+    pos = np.asarray(pos, dtype=float)
+    target = np.asarray(target, dtype=float)
+    d = target - pos
+    dist = float(np.linalg.norm(d))
+    if dist < 1e-9:
+        return tuple(pos)
+    d /= dist
+    a = np.radians(angle)
+    u = np.array([np.cos(a), np.sin(a)])
+    v = np.array([-u[1], u[0]])
+    half_len = 0.35 * size * len(str(number)) + 0.5
+    half_w = 0.6 * size
+    du, dv = float(d @ u), float(d @ v)
+    # distance from the centre to the box boundary along d ...
+    t = float("inf")
+    if abs(du) > 1e-12:
+        t = min(t, half_len / abs(du))
+    if abs(dv) > 1e-12:
+        t = min(t, half_w / abs(dv))
+    # ... plus the requested clearance
+    t += gap
+    if t >= dist:
+        return None
+    return tuple(pos + d * t)
+
+
 def _boxes_overlap(a: np.ndarray, b: np.ndarray,
                    margin: float = 0.2) -> bool:
     """Exact overlap test for two convex rectangles (separating axis
@@ -1047,6 +1083,7 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             key=lambda c: -float(np.linalg.norm(
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
         placed: list = []
+        leaders_todo: list = []
         if net_labels_mode != "none" or orient_marks_mode != "none":
             _place_net_tag(net, net_labels_mode, orient_marks_mode, placed)
         # avoidance geometry for the outside-facet fallback: fold lines
@@ -1064,13 +1101,38 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 continue
             text_pos, angle, used, outside = result
             if outside and leader_lines:
-                mid = ((np.asarray(seg_t[0], dtype=float)
-                        + np.asarray(seg_t[1], dtype=float)) / 2.0)
-                net.leaders.append((tuple(text_pos), tuple(mid)))
+                leaders_todo.append((text_pos, angle, number, used, seg_t))
             placed.append(_label_box(np.asarray(text_pos), angle,
                                      number, used))
             net.edge_numbers.append(
                 (fid, seg_t, number, text_pos, angle, used))
+        # leader lines are recorded LAST and aim at the point of their
+        # own edge NEAREST the digits (the foot of the perpendicular),
+        # not at the edge midpoint: a number that slid along the edge
+        # then gets a short line pointing straight at the edge section
+        # next to it instead of a long diagonal across the neighbours.
+        # A number placed after an outside label knows boxes, not
+        # lines, and could still land on the line's path - so every
+        # candidate line is checked against the FULL registry and
+        # skipped when it would run through any digits (a missing line
+        # beats a line through a number; the glue pair stays complete
+        # in the assembly guide)
+        box_polys = [Polygon(b) for b in placed]
+        for text_pos, angle, number, used, seg_t in leaders_todo:
+            p1 = np.asarray(seg_t[0], dtype=float)
+            p2 = np.asarray(seg_t[1], dtype=float)
+            d = p2 - p1
+            tproj = float(np.clip(
+                float((np.asarray(text_pos, dtype=float) - p1) @ d)
+                / max(float(d @ d), 1e-9), 0.0, 1.0))
+            anchor = tuple(p1 + d * tproj)
+            start = _leader_start(text_pos, angle, number, used, anchor)
+            if start is None:
+                continue
+            seg = LineString([tuple(start), tuple(anchor)])
+            if any(seg.intersects(b) for b in box_polys):
+                continue
+            net.leaders.append((start, tuple(anchor)))
 
 
 # tag block layout (fractions of the tag font size, consistent with
