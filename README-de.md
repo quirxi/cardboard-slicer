@@ -246,6 +246,7 @@ einem Verzeichnis mit exportierten SVG- oder DXF-Bögen wieder ein Modell auf
 | `--unfold-orient-marks` | `--unfold`: fügt jedem Netz eine Orientierungsmarke hinzu (Dreieck plus das Wort AUSSEN), damit die bedruckte Seite nach außen zeigt; `inside` spiegelt die Marke | outside |
 | `--unfold-no-leader-lines` | `--unfold`: lässt die Hinweis-Striche weg, die außerhalb der Facette platzierte Nummern mit ihrer Kante verbinden (schmale Facetten ohne Platz innen); im Standard werden die dünnen gravierten Striche gezeichnet | aus |
 | `--unfold-max-overlap` | `--unfold`: maximal zulässige Selbstüberlappung in Prozent der jeweiligen Netzfläche; Faltkanten werden in zusätzliche Schnitte umgewandelt, bis jedes Netz darunter bleibt (Standard: 1.0; 0 deaktiviert die Zusatzschnitte) | 1.0 |
+| `--unfold-max-overlap-mm` | `--unfold`: absolute Obergrenze für die Netz-Selbstüberlappung in mm²; das effektive Budget pro Netz ist das kleinere von Prozentsatz und dieser Obergrenze, sodass große Netze keine große unschneidbare Doppelfläche verbergen können (Standard: 100) | 100.0 |
 | `--reduce-faces PCT` | Reduziert das Eingabe-Mesh auf PCT Prozent seiner Dreiecke (Low-Poly-Konvertierung, z. B. 10 behält jedes zehnte Dreieck, flache Regionen werden zuerst zusammengefasst) und schreibt `INPUT-<pct>pct.stl` neben die Eingabedatei, sofern nicht `--model`/`--output-dir` umlenken; beachtet `--scale`/`--height`; Wasserdichtheit wird berichtet und gewarnt, wenn die Reduktion die Oberfläche öffnet (nie erzwungen); eigenständig, oder vor `--unfold`, um die Bögen aus dem Low-Poly-Modell zu schneiden; nicht kombinierbar mit `--interlock` oder `--reconstruct` | – |
 | `--reduce-to N` | Wie `--reduce-faces`, aber mit absolutem Ziel: reduziert das Mesh auf höchstens N Faces (z. B. 300 für ein Papercraft-Budget) und schreibt `INPUT-<n>f.stl`; nicht mit `--reduce-faces` kombinierbar | – |
 | `--reconstruct DIR` | Aus den exportierten SVG- oder DXF-Bögen in DIR wieder ein 3D-Modell aufbauen (Prüfwerkzeug, siehe unten); kein Eingabe-Mesh angeben. Stapel-Bögen werden über ihre Labels gestapelt, Interlock-Bögen werden automatisch erkannt und im Original-Koordinatensystem rekonstruiert. Liegen beide Formate vor, werden die SVG-Dateien verwendet und die DXF-Dateien mit einem Hinweis ignoriert | – |
@@ -572,7 +573,10 @@ lassen sich nicht ohne Selbstüberschneidung des Netzes flach legen –
 standardmäßig löst das der Slicer automatisch: Faltkanten werden in
 zusätzliche Schnitte umgewandelt, bis jedes Netz unter
 `--unfold-max-overlap` bleibt (1 % der jeweiligen Netzfläche; `0`
-deaktiviert die Zusatzschnitte). Manuelles Übersteuern der automatischen
+deaktiviert die Zusatzschnitte) - begrenzt durch die absolute
+Obergrenze `--unfold-max-overlap-mm` (100 mm²), damit große Netze
+eine große unschneidbare Doppelfläche nicht verbergen können.
+Manuelles Übersteuern der automatischen
 Schnittausswahl ist geplant (`--unfold-cuts FILE`).
 
 Die Netze werden mit der echten Nesting-Engine gepackt (derselbe
