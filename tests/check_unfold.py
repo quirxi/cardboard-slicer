@@ -34,7 +34,9 @@ pipeline in-process and audits the geometry:
    the placed footprints (facets + glue tabs + outside edge numbers)
    must never overlap each other on a sheet - the sheets must be
    cuttable as-is.
-8. Reconstruct round trip: the CLI run's unfold-meta.json is folded
+8. Assembly guide: the CLI run must have written unfold-guide.svg
+   containing every net name and every glue pair number 1..len(cuts).
+9. Reconstruct round trip: the CLI run's unfold-meta.json is folded
    back with the real `--reconstruct` command and the resulting model
    is compared against the input (volume, surface area, sampled
    surface distance). Models without merged-facet bow must match
@@ -56,6 +58,7 @@ import argparse
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -108,7 +111,8 @@ def run_cli(model: Path, args, out_dir: Path) -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         fail(f"CLI failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
-    svgs = sorted(out_dir.glob("unfold-*.svg"))
+    svgs = sorted(p for p in out_dir.glob("unfold-*.svg")
+                  if p.name != "unfold-guide.svg")
     if not svgs:
         fail("CLI produced no unfold-*.svg sheets")
     for svg in svgs:
@@ -192,7 +196,7 @@ def verify_reconstruct(orig, rec_path: Path, max_bow: float,
           f"{bool(rec.is_watertight)}{note}")
 
 
-def verify(mesh, args) -> float:
+def verify(mesh, args, out_dir: Path) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
     facets, nets, folds, cuts, face2facet, n_extra = unfold.unfold_mesh(
@@ -459,6 +463,29 @@ def verify(mesh, args) -> float:
     print(f"Layout: {n_nets} net(s) on {len(sheets)} sheet(s) "
           f"({args.sheet_width:.0f} x {args.sheet_height:.0f} mm, "
           f"margin {args.margin:.0f} mm), no cross-net overlaps")
+
+    # --- 8. assembly guide: the CLI run must have written it and it
+    # must list every net name and every glue pair number
+    guide = out_dir / "unfold-guide.svg"
+    if not guide.is_file():
+        fail("CLI did not write unfold-guide.svg")
+    root = ET.parse(guide).getroot()
+    if root.get("width") != "210mm":
+        fail(f"guide width is {root.get('width')}, expected 210mm")
+    texts = [el.text or "" for el in root.iter()
+             if el.tag.endswith("text") and el.text]
+    for i, _net in enumerate(nets):
+        # add_net_tags() always names the nets NET 01, NET 02, ... in
+        # order (the CLI run did that, the in-process nets here have no
+        # names yet)
+        name = f"NET {i + 1:02d}"
+        if name not in texts:
+            fail(f"guide: net {name} missing")
+    for k in range(1, len(cuts) + 1):
+        if not any(t.startswith(f"{k} · ") for t in texts):
+            fail(f"guide: glue pair {k} missing")
+    print(f"Guide: unfold-guide.svg with {len(nets)} net(s) and "
+          f"{len(cuts)} glue pair(s)")
     return max_bow
 
 
@@ -470,7 +497,7 @@ def main() -> int:
         mesh = slicer.load_mesh(str(args.model), args.scale, args.height)
         if not isinstance(mesh, slicer.trimesh.Trimesh):
             fail("input is not a mesh")
-        max_bow = verify(mesh, args)
+        max_bow = verify(mesh, args, out_dir)
         rec_path = run_reconstruct(out_dir)
         verify_reconstruct(mesh, rec_path, max_bow,
                            float(max(mesh.extents.max(), 1.0)))
