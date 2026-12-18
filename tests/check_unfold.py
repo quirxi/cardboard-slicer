@@ -403,6 +403,45 @@ def verify(mesh, args, out_dir: Path) -> float:
              f"(omitted - see NOTE below)" if partial_numbered
              else "every cut edge numbered on both sides"))
 
+    # --- 5b-2. tab clearance: a tab must never overlap another tab or
+    # a foreign facet of its own net beyond floating-point noise - the
+    # placement ladder (other side, shrunk base, drop) exists to
+    # guarantee exactly that, so any hit is an engine bug -> FAIL
+    tab_tab = 0
+    tab_facet = 0
+    worst_tab = 0.0
+    for net in nets:
+        tabs = [tab for _f, tab, _s, _n in net.tabs]
+        for i in range(len(tabs)):
+            bi = tabs[i].bounds
+            for j in range(i + 1, len(tabs)):
+                bj = tabs[j].bounds
+                if (bj[0] > bi[2] or bj[2] < bi[0]
+                        or bj[1] > bi[3] or bj[3] < bi[1]):
+                    continue
+                area = tabs[i].intersection(tabs[j]).area
+                if area > unfold._TAB_COLLISION_AREA:
+                    tab_tab += 1
+                    worst_tab = max(worst_tab, area)
+            for f, poly in net.polys.items():
+                if f == net.tabs[i][0]:
+                    continue
+                fb = poly.bounds
+                if (fb[0] > bi[2] or fb[2] < bi[0]
+                        or fb[1] > bi[3] or fb[3] < bi[1]):
+                    continue
+                area = tabs[i].intersection(poly).area
+                if area > unfold._TAB_COLLISION_AREA:
+                    tab_facet += 1
+                    worst_tab = max(worst_tab, area)
+    if tab_tab or tab_facet:
+        fail(f"{tab_tab} tab-tab and {tab_facet} tab-facet overlap(s) "
+             f"over {n_tabs} tab(s) (worst {worst_tab:.3f} mm^2) - "
+             f"the tab ladder must keep tabs clear of each other and "
+             f"of foreign facets")
+    print(f"Tab clearance: {tab_tab} tab-tab / {tab_facet} tab-facet "
+          f"overlap(s) over {n_tabs} tab(s)")
+
     # --- 5c. label legibility: the unified annotator places tag and
     # numbers against ONE collision registry, so overlapping number
     # pairs or number-on-tag overlaps are engine bugs -> FAIL. Outside
@@ -414,6 +453,7 @@ def verify(mesh, args, out_dir: Path) -> float:
     n_omitted = 0
     leader_crossings = 0
     n_leaders = 0
+    near_pairs = 0
     for net in nets:
         n_omitted += net.omitted_numbers
         fold_ls = [unfold.LineString([p1, p2]) for p1, p2, _k in net.folds]
@@ -426,6 +466,15 @@ def verify(mesh, args, out_dir: Path) -> float:
                 labels_outside += 1
             if any(box_poly.intersects(fl) for fl in fold_ls):
                 fold_crossings += 1
+        # near pairs: two labels closer than 1 mm are hard to read -
+        # the 1.5-2.0 mm label clearance should make these impossible
+        if len(boxes) > 1:
+            polys = [unfold.Polygon(b) for b in boxes]
+            tree = shapely.strtree.STRtree(polys)
+            hits = tree.query(polys, predicate="dwithin", distance=1.0)
+            for i, j in zip(hits[0], hits[1]):
+                if i < j and polys[i].distance(polys[j]) < 1.0:
+                    near_pairs += 1
         if net.tag is not None:
             tx, ty, tsize, name_text, side_msgid = net.tag[:5]
             # the CLI run used the default (en) language, so the tag
@@ -460,15 +509,17 @@ def verify(mesh, args, out_dir: Path) -> float:
         fail(f"{leader_crossings} leader line(s) of {n_leaders} cross "
              f"an annotation box - leaders must start one gap "
              f"outside the digits and point at the edge")
-    if (fold_crossings or labels_outside or n_omitted or n_leaders):
+    if (fold_crossings or labels_outside or n_omitted or n_leaders
+            or near_pairs):
         print(f"NOTE: {n_labels} number label(s), {labels_outside} "
               f"outside their facet (leader-line fallback), "
               f"{fold_crossings} crossing a fold line, "
               f"{n_omitted} omitted (tiny dense net), "
-              f"{n_leaders} leader line(s) checked")
+              f"{n_leaders} leader line(s) checked, "
+              f"{near_pairs} pair(s) closer than 1 mm")
     else:
         print(f"Labels: {n_labels} number label(s), no overlaps, "
-              f"all inside their own facet")
+              f"all inside their own facet, no near pairs")
 
     # --- 6. self-overlap (warning only; closed curved surfaces cannot
     # flatten without overlap until extra cuts exist)
