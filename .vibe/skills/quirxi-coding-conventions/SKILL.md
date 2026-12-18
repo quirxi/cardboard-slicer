@@ -78,3 +78,4 @@ user-invocable: false
 - Vor größeren Refactorings: kurzen Plan zeigen und warten.
 - Keine Dateien oder Verzeichnisse löschen, ohne vorher zu fragen.
 - Immer "kleine Happen" ins Repository einchecken (nicht zu viele Änderungen unter einmal), damit der Verlauf besser nachvollzogen werden kann und bei Problemen mit der Sandbox nicht zu viele 'uncommittete' Änderungen verloren gehen.
+- **Fragen und Auswahl-Möglichkeiten direkt im Chat als Text stellen und dann warten**: jede Rückfrage bleibt stehen, bis ich geantwortet oder GO gegeben habe. Auswahl-Dialoge/Frage-Ansichten nicht vor meiner Antwort entfernen oder ändern – ich tippe oft länger an der Antwort und verliere sonst den begonnenen Text. Auch nach Zeitablauf einer Frage-Ansicht: nichts weiter unternehmen, nur die Frage erneut als Text stellen und warten.
