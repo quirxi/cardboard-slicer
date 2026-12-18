@@ -119,5 +119,37 @@ class NetOutlineCoversNetTest(unittest.TestCase):
             self.assertLessEqual(tab.difference(outline).area, 0.01)
 
 
+class NestUsableWidthTest(unittest.TestCase):
+    def _placed_bounds(self, parts, sheet_w, sheet_h, margin):
+        sheets = slicer.nest(parts, sheet_w, sheet_h, margin, rotate=True)
+        out = []
+        for sheet in sheets:
+            for p in sheet.parts:
+                out.append(tuple(
+                    shapely.affinity.translate(p.part.polygon,
+                                               p.x, p.y).bounds))
+        return sheets, out
+
+    def test_long_part_never_past_the_sheet_edge(self):
+        """A 100x8 strip fits the 90x90 usable area only diagonally;
+        the small-area 100x8 candidate must not be placed (regression
+        for the Phase-1 new-shelf path ignoring the usable width)."""
+        part = slicer.Part(0, 0.0, Polygon(
+            [(0, 0), (100, 0), (100, 8), (0, 8)]), tag="T1")
+        _sheets, bounds = self._placed_bounds([part], 100.0, 100.0, 5.0)
+        self.assertEqual(len(bounds), 1)
+        x0, y0, x1, y1 = bounds[0]
+        self.assertGreaterEqual(x0, 5.0 - 1e-6)
+        self.assertGreaterEqual(y0, 5.0 - 1e-6)
+        self.assertLessEqual(x1, 95.0 + 1e-6)
+        self.assertLessEqual(y1, 95.0 + 1e-6)
+
+    def test_part_fitting_no_angle_still_aborts(self):
+        part = slicer.Part(0, 0.0, Polygon(
+            [(0, 0), (200, 0), (200, 10), (0, 10)]), tag="T2")
+        with self.assertRaises(SystemExit):
+            slicer.nest([part], 100.0, 100.0, 5.0, rotate=True)
+
+
 if __name__ == "__main__":
     unittest.main()

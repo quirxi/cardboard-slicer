@@ -484,10 +484,35 @@ def verify(mesh, args, out_dir: Path) -> float:
     sheets = unfold.layout_nets_nested(nets, args.sheet_width,
                                        args.sheet_height, args.margin)
     placed = []
+    bounds_viol = 0
+    hull_viol = 0
     for sheet in sheets:
         for net, (dx, dy, rot) in sheet:
-            poly = unfold.slicer.rotate_poly(unfold.net_outline(net), rot)
+            outline = unfold.net_outline(net)
+            poly = unfold.slicer.rotate_poly(outline, rot)
             placed.append(shapely.affinity.translate(poly, dx, dy))
+            # every facet and tab must lie inside the net's own packing
+            # footprint: a shrunken union here makes the packer reserve
+            # too little room (overlaps, sheet-edge spills)
+            for g in [*net.polys.values(), *(t[1] for t in net.tabs)]:
+                if g.difference(outline).area > 0.01:
+                    hull_viol += 1
+            # the TRUE on-sheet geometry (not just the footprint) must
+            # respect the sheet margins
+            for g in [*net.polys.values(), *(t[1] for t in net.tabs)]:
+                r = shapely.affinity.rotate(g, rot, origin=(0, 0))
+                b = shapely.affinity.translate(r, dx, dy).bounds
+                if (b[0] < args.margin - 1e-6
+                        or b[1] < args.margin - 1e-6
+                        or b[2] > args.sheet_width - args.margin + 1e-6
+                        or b[3] > args.sheet_height - args.margin + 1e-6):
+                    bounds_viol += 1
+    if hull_viol:
+        fail(f"{hull_viol} net geometry piece(s) outside their own "
+             f"packing footprint - net_outline lost area")
+    if bounds_viol:
+        fail(f"{bounds_viol} net geometry piece(s) outside the sheet "
+             f"margins - nesting placed past the sheet edge")
     cross = 0
     tree = shapely.strtree.STRtree(placed)
     for i, a in enumerate(placed):
