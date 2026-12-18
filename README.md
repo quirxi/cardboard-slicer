@@ -234,7 +234,7 @@ reconstructing](#verify-by-reconstructing)).
 | `--unfold-orient-marks` | `--unfold`: add an orientation mark (triangle plus the OUTSIDE word) to every net so the printed side is known to face outwards; `inside` mirrors the mark | outside |
 | `--unfold-no-leader-lines` | `--unfold`: omit the leader lines that connect numbers printed outside their facet to their edge (sliver facets with no inward room); by default the thin engraved lines are drawn | off |
 | `--unfold-max-overlap` | `--unfold`: max allowed net self-overlap in percent of each net's own area; fold edges are converted to extra cuts until every net stays below it (default: 1.0; 0 disables the extra cuts) | 1.0 |
-| `--unfold-max-overlap-mm` | `--unfold`: absolute cap for the net self-overlap in mm^2; the effective budget per net is the smaller of the percentage and this cap, so huge nets cannot hide a large uncuttable double coverage (default: 100) | 100.0 |
+| `--unfold-max-overlap-mm` | `--unfold`: absolute cap for the net self-overlap in mm^2; the effective budget per net is the smaller of the percentage and this cap, so huge nets cannot hide a large uncuttable double coverage (default: 20) | 20.0 |
 | `--reduce-faces PCT` | Reduce the input mesh to PCT percent of its faces (low-poly conversion, e.g. 10 keeps one tenth of the triangles, flat regions are merged first) and write `INPUT-<pct>pct.stl` next to the input file unless `--model`/`--output-dir` redirect it; honours `--scale`/`--height`; watertightness is reported and a warning is printed when the reduction opens the surface (never enforced); standalone, or before `--unfold` to cut the nets from the low-poly model; not combinable with `--interlock` or `--reconstruct` | – |
 | `--reduce-to N` | Same as `--reduce-faces`, but with an absolute target: reduce the mesh to at most N faces (e.g. 300 for a papercraft budget) and write `INPUT-<n>f.stl`; not combinable with `--reduce-faces` | – |
 | `--reconstruct DIR` | Rebuild a 3D model from the exported SVG or DXF sheets in DIR (verification tool, see below); no input mesh is given. Stacked sheets are stacked by their labels, interlock sheets are detected automatically and rebuilt in the original frame. If a directory holds both formats, the SVG files are used and the DXF files are ignored with a note | – |
@@ -549,7 +549,7 @@ flatten without the net overlapping itself – by default the slicer
 resolves that automatically: fold edges are converted into extra cuts
 until every net stays below its budget - the smaller of
 `--unfold-max-overlap` (1 % of the net's own area) and the absolute
-cap `--unfold-max-overlap-mm` (100 mm^2), so a huge net cannot hide a
+cap `--unfold-max-overlap-mm` (20 mm^2), so a huge net cannot hide a
 large uncuttable double coverage (`0` as the percentage disables the
 extra cuts). Manual override of the automatic
 cut selection is planned (`--unfold-cuts FILE`).

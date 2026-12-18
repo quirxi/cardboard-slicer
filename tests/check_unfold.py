@@ -442,6 +442,69 @@ def verify(mesh, args, out_dir: Path) -> float:
     print(f"Tab clearance: {tab_tab} tab-tab / {tab_facet} tab-facet "
           f"overlap(s) over {n_tabs} tab(s)")
 
+    # --- 5b-3. kerf clearance: cut lines closer than
+    # unfold.TAB_CLEARANCE fuse under the laser kerf, so the tab
+    # engine keeps every tab this far away from foreign cut geometry
+    # (own facet outside the attachment band, foreign facets, other
+    # tabs). Mirror those engine guarantees here: a tab body is the
+    # tab without its attachment band along the cut edge, and any
+    # distance below TAB_CLEARANCE is an engine bug -> FAIL
+    clear_tabs = 0
+    clear_hits = 0
+    worst_clear = float("inf")
+    for net in nets:
+        tab_data = []
+        for fid, tab, seg, _number in net.tabs:
+            if tab.is_empty or not tab.is_valid:
+                continue
+            band = unfold.LineString(seg).buffer(
+                unfold._TAB_ATTACH_BAND)
+            tab_data.append((fid, tab, tab.difference(band)))
+        clear_tabs += len(tab_data)
+        for i, (fid, tab, body) in enumerate(tab_data):
+            # body vs the own facet, full tab vs every foreign facet
+            for f, poly in net.polys.items():
+                probe = body if f == fid else tab
+                pb = probe.bounds
+                fb = poly.bounds
+                if (fb[0] - pb[2] >= unfold.TAB_CLEARANCE
+                        or pb[0] - fb[2] >= unfold.TAB_CLEARANCE
+                        or fb[1] - pb[3] >= unfold.TAB_CLEARANCE
+                        or pb[1] - fb[3] >= unfold.TAB_CLEARANCE):
+                    continue
+                d = probe.distance(poly)
+                if d < unfold.TAB_CLEARANCE:
+                    clear_hits += 1
+                    worst_clear = min(worst_clear, d)
+            # full tab vs every other tab of the same net
+            for j, (_fid2, tab2, _body2) in enumerate(tab_data):
+                if j == i:
+                    continue
+                tb = tab.bounds
+                ob = tab2.bounds
+                if (ob[0] - tb[2] >= unfold.TAB_CLEARANCE
+                        or tb[0] - ob[2] >= unfold.TAB_CLEARANCE
+                        or ob[1] - tb[3] >= unfold.TAB_CLEARANCE
+                        or tb[1] - ob[3] >= unfold.TAB_CLEARANCE):
+                    continue
+                d = tab.distance(tab2)
+                if d < unfold.TAB_CLEARANCE:
+                    clear_hits += 1
+                    worst_clear = min(worst_clear, d)
+    if clear_hits:
+        fail(f"{clear_hits} tab clearance violation(s) over "
+             f"{clear_tabs} tab(s) (worst {worst_clear:.3f} mm < "
+             f"{unfold.TAB_CLEARANCE} mm) - tabs must keep "
+             f"{unfold.TAB_CLEARANCE} mm to foreign cut geometry "
+             f"or the laser kerf fuses the lines")
+    if worst_clear == float("inf"):
+        print(f"Tab kerf clearance: {clear_hits} violation(s) over "
+              f"{clear_tabs} tab(s)")
+    else:
+        print(f"Tab kerf clearance: {clear_hits} violation(s) over "
+              f"{clear_tabs} tab(s) (min {worst_clear:.2f} mm to "
+              f"foreign cut geometry)")
+
     # --- 5c. label legibility: the unified annotator places tag and
     # numbers against ONE collision registry, so overlapping number
     # pairs or number-on-tag overlaps are engine bugs -> FAIL. Outside
