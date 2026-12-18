@@ -877,6 +877,75 @@ def _tab_fits(net: Net, tab: Polygon, fid: int, taken: list) -> bool:
     return True
 
 
+# a tab may never point back into its own net: a tab whose body lies
+# inside the net's outline (in an enclosed channel or hole of a
+# doubled-back net) - or whose direction re-enters the net fill within
+# this range - would be cut as an island inside the cut-out surface
+# outline, which makes the net useless in practice even when the kerf
+# clearance alone would allow it. Such a tab is rejected by the ladder
+# (other side / shrunk base / drop; the blocked-pair net split then
+# separates the geometry so the pair gets its room elsewhere)
+_TAB_INWARD_RANGE = 8.0  # mm
+
+
+def _net_footprint(net: Net) -> tuple:
+    """(foot, filled, prep_foot, prep_filled) of a net: the exact
+    union of its facet polygons and the same union with interior rings
+    filled (exterior rings only), plus prepared wrappers for the many
+    point probes of the inward-tab check. Callers cache the tuple per
+    net - the union of a few hundred facets is far too expensive to
+    rebuild per candidate tab.
+    """
+    foot = unary_union(list(net.polys.values()))
+    parts = foot.geoms if foot.geom_type == "MultiPolygon" else [foot]
+    filled = unary_union([Polygon(p.exterior) for p in parts])
+    return (foot, filled, shapely.prepared.prep(foot),
+            shapely.prepared.prep(filled))
+
+
+def _tab_inward(tab: Polygon, seg: tuple, footprint: tuple) -> bool:
+    """True when the tab points back into its own net.
+
+    Two cases are rejected (the net's facet union is `footprint`):
+    (a) the tab body (attachment band removed) lies INSIDE the net's
+    visual outline - in an enclosed channel or hole of a doubled-back
+    net, where both walls are the net's own surface; and (b) the tab's
+    pointing direction (base midpoint -> body centroid) re-enters the
+    net fill within `_TAB_INWARD_RANGE`, i.e. the tab aims at the
+    net's own geometry across a narrow gap. Both make the tab an
+    island inside the cut-out outline: the kerf clearance alone is
+    not enough to call such a tab laserable.
+    """
+    foot, filled, prep_foot, prep_filled = footprint
+    body = tab.difference(
+        LineString([tuple(seg[0]), tuple(seg[1])])
+        .buffer(_TAB_ATTACH_BAND))
+    if body.is_empty:
+        return False
+    # (a) inside the outline: within a hole of the footprint
+    c = body.representative_point()
+    if prep_filled.contains(c) and not prep_foot.contains(c):
+        return True
+    # (b) pointing back at the net: sample along the base-midpoint ->
+    # body-centroid direction, starting just outside the attachment
+    # edge; the first sample inside the fill is a hit
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    mid = (p1 + p2) / 2.0
+    cc = np.asarray(body.centroid.coords[0])
+    d = cc - mid
+    n = float(np.linalg.norm(d))
+    if n < 1e-9:
+        return False
+    d /= n
+    t = 0.5
+    while t < _TAB_INWARD_RANGE:
+        if prep_foot.covers(Point(tuple(mid + d * t))):
+            return True
+        t += 0.25
+    return False
+
+
 # inward offsets tried in order when placing an edge number: the number
 # sits INSIDE its own facet close to its edge (papercraft style); if
 # nothing fits, the search slides along the edge and widens, and only
@@ -1161,11 +1230,13 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
 
     Tabs never collide: each candidate tab must keep the TAB_CLEARANCE
     kerf distance to every other tab of its net, to the net's foreign
-    facets, and to its own facet's other passes (winding slivers); on
-    a violation it walks a deterministic ladder - other side of the
-    edge first, then a shrunk base (75 %, 50 %), then the tab is
-    dropped (the edge keeps its number, so the glue pair stays
-    complete in the assembly guide).
+    facets, and to its own facet's other passes (winding slivers); a
+    tab that points back into its own net (body inside the net's
+    outline, or aiming at the net's own fill across a narrow gap) is
+    rejected as well. On a violation the candidate walks a
+    deterministic ladder - other side of the edge first, then a shrunk
+    base (75 %, 50 %), then the tab is dropped (the edge keeps its
+    number, so the glue pair stays complete in the assembly guide).
 
     This is the UNIFIED annotation pass: every net gets its name, then
     - if label/mark modes are on - its name/orientation tag, and only
@@ -1192,6 +1263,9 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     # per-net registry of the placed tabs (polygon + bounds) for the
     # tab collision ladder below
     tab_taken: dict[int, list] = {}
+    # per-net cached footprint (exact + outline-filled, prepared) for
+    # the inward-tab rule below
+    footprints: dict[int, tuple] = {}
     for number, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         edge_pts = vertices[[vi, vj]]
         segs = {}
@@ -1216,6 +1290,12 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 net = net_of[fid]
                 tab = _tab_polygon(net.polys[fid], segs[fid], base_scale)
                 if tab is None:
+                    continue
+                footprint = footprints.get(id(net))
+                if footprint is None:
+                    footprint = _net_footprint(net)
+                    footprints[id(net)] = footprint
+                if _tab_inward(tab, segs[fid], footprint):
                     continue
                 taken = tab_taken.setdefault(id(net), [])
                 if not _tab_fits(net, tab, fid, taken):
