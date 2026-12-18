@@ -1317,6 +1317,51 @@ def _union_all(geoms: list) -> BaseGeometry:
             return unary_union([g.buffer(1e-9) for g in geoms])
 
 
+def _fully_covers(result: BaseGeometry, geoms: list,
+                  tol: float = 0.01) -> bool:
+    """True if every input geometry is covered by ``result`` (within a
+    hair-thin area tolerance for boundary-touch numerics)."""
+    for g in geoms:
+        try:
+            if g.difference(result).area > tol:
+                return False
+        except shapely.errors.GEOSException:
+            return False
+    return True
+
+
+def _coverage_union(geoms: list) -> BaseGeometry:
+    """Union that is VALIDATED, not just computed.
+
+    GEOS's cascaded unary_union can silently return a shrunken result
+    for certain inputs (observed: two adjacent glue tabs sharing an
+    edge next to a fan of facets lost ~19,000 mm^2 without raising).
+    A shrunken union here would make net_outline() understate the
+    packing footprint, so the packer reserves too little room and nets
+    overlap or spill over the sheet edge. Every candidate union is
+    therefore checked for full coverage of its inputs, and a repair
+    ladder rebuilds it a more expensive but trustworthy way:
+    grid-snapped overlay, then per-geometry incremental union, then
+    (conservative last resort) the convex hull."""
+    result = _union_all(geoms).buffer(0)
+    if _fully_covers(result, geoms):
+        return result
+    try:
+        result = shapely.union_all(geoms, grid_size=1e-9).buffer(0)
+        if _fully_covers(result, geoms):
+            return result
+    except (TypeError, shapely.errors.GEOSException):
+        pass
+    acc = geoms[0]
+    for g in geoms[1:]:
+        acc = acc.union(g)
+    acc = acc.buffer(0)
+    if _fully_covers(acc, geoms):
+        return acc
+    # Conservative fallback: the hull always covers every input.
+    return _union_all(geoms).convex_hull
+
+
 def net_outline(net: Net) -> Polygon:
     """Packing footprint of one net: facets plus glue tabs plus any
     edge number that had to move OUTSIDE its facet (sliver facets with
@@ -1324,7 +1369,7 @@ def net_outline(net: Net) -> Polygon:
     packer reserves their room and they can never reach a neighbour
     net's geometry or labels; a thin connector keeps each label fused
     to its net instead of exploding the convex-hull fallback."""
-    outline = _union_all(
+    outline = _coverage_union(
         [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
     extras = []
     for fid, seg, _number, pos, angle, tsize in net.edge_numbers:
@@ -1339,7 +1384,7 @@ def net_outline(net: Net) -> Polygon:
         extras.append(box)
         extras.append(link)
     if extras:
-        outline = _union_all([outline, *extras]).buffer(0)
+        outline = _coverage_union([outline, *extras]).buffer(0)
     if outline.geom_type == "MultiPolygon":
         # tabs can touch their facet only at a point, which unions
         # into disconnected pieces; grow slightly until they fuse

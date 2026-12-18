@@ -490,7 +490,14 @@ def nest(parts: list[Part], sheet_w: float, sheet_h: float, margin: float,
             else:
                 idx = sheets.index(sheet)
             top = new_shelf_top(sheet)
-            fits = [c for c in cands if top - c[2] >= margin - 1e-9]
+            # A fresh shelf starts at cursor_x = margin, so a candidate
+            # must also fit the usable width - not just the height below
+            # the shelf top. Without this check a small-area candidate
+            # wider than usable_w (e.g. a long diagonal at one of the
+            # rotation angles) was placed with its bbox past the sheet
+            # edge even though another angle would have fit.
+            fits = [c for c in cands if c[1] <= usable_w + 1e-9
+                    and top - c[2] >= margin - 1e-9]
             if fits:
                 cand = min(fits, key=lambda c: (round(c[1] * c[2], 6), c[2]))
                 shelf = {"idx": idx, "sheet": sheet, "y": top, "h": cand[2],
