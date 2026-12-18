@@ -757,6 +757,20 @@ _TAB_BASE_SCALES = (1.0, 0.75, 0.5)
 # pixel-noise from floating point touches along shared corners)
 _TAB_COLLISION_AREA = 0.01  # mm^2
 
+# minimum distance in mm between a tab BODY and any foreign cut
+# geometry (other facets, other tabs): the laser kerf (~0.1-0.2 mm)
+# fuses cut lines that touch or run too close, and a tab lying over a
+# facet would force a cut through the actual surface - so a tab that
+# cannot keep this clearance is moved by the ladder or dropped
+TAB_CLEARANCE = 1.0  # mm
+
+# the own-facet clearance probe ignores a band of this width around
+# the attachment edge (the tab necessarily starts there); the extra
+# 0.25 mm margin keeps the straight-boundary case safely above the
+# clearance (the 45 degree bevel rises exactly `band - clearance`... at
+# the band's edge, so the measured distance stays strictly above it)
+_TAB_ATTACH_BAND = TAB_CLEARANCE + 0.25
+
 
 def _outward_dir(poly: Polygon, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
     """Unit vector perpendicular to the segment p1-p2 pointing AWAY from
@@ -787,6 +801,12 @@ def _tab_polygon(poly: Polygon, seg: tuple,
     `base_scale` (0 < s <= 1) shrinks the attachment base symmetrically
     around the edge midpoint before the depth/inset math runs, so the
     bevels stay 45 degrees on the shortened edge.
+
+    The tab body must also keep `TAB_CLEARANCE` from its OWN facet
+    beyond a narrow band around the attachment edge: on winding facets
+    (long slivers that fold back on themselves) the next pass of the
+    strip can run right through the tab's reach with a near-zero-area
+    graze - the cut line would slice the surface anyway.
     """
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
@@ -815,33 +835,44 @@ def _tab_polygon(poly: Polygon, seg: tuple,
     # the tab may only touch the facet along the attachment edge
     if tab.intersection(poly).area > 1e-3 * max(tab.area, 1e-12):
         return None
+    # kerf clearance against the own facet's other passes: a graze with
+    # near-zero overlap area still means cutting into the surface
+    band = LineString([tuple(p1), tuple(p2)]).buffer(_TAB_ATTACH_BAND)
+    body = tab.difference(band)
+    if not body.is_empty and body.distance(poly) < TAB_CLEARANCE:
+        return None
     return tab
 
 
 def _tab_fits(net: Net, tab: Polygon, fid: int, taken: list) -> bool:
-    """True when `tab` (attached to facet `fid` of `net`) overlaps
-    neither another already placed tab nor a foreign facet of the same
-    net beyond the tiny `_TAB_COLLISION_AREA` threshold.
+    """True when `tab` (attached to facet `fid` of `net`) keeps the
+    `TAB_CLEARANCE` kerf distance to every other already placed tab and
+    to every foreign facet of the same net.
 
     `taken` holds (polygon, bounds) pairs of the net's placed tabs; the
     axis-aligned bounds make the many candidate probes cheap (the exact
-    polygon intersection only runs on bbox hits).
+    distance test only runs on bbox hits, and a bbox gap larger than
+    the clearance already proves the euclidean distance).
     """
     tb = tab.bounds
     for other, ob in taken:
-        if (ob[0] > tb[2] or ob[2] < tb[0]
-                or ob[1] > tb[3] or ob[3] < tb[1]):
+        if (ob[0] - tb[2] > TAB_CLEARANCE
+                or tb[0] - ob[2] > TAB_CLEARANCE
+                or ob[1] - tb[3] > TAB_CLEARANCE
+                or tb[1] - ob[3] > TAB_CLEARANCE):
             continue
-        if tab.intersection(other).area > _TAB_COLLISION_AREA:
+        if tab.distance(other) < TAB_CLEARANCE:
             return False
     for f, poly in net.polys.items():
         if f == fid:
             continue
         fb = poly.bounds
-        if (fb[0] > tb[2] or fb[2] < tb[0]
-                or fb[1] > tb[3] or fb[3] < tb[1]):
+        if (fb[0] - tb[2] > TAB_CLEARANCE
+                or tb[0] - fb[2] > TAB_CLEARANCE
+                or fb[1] - tb[3] > TAB_CLEARANCE
+                or tb[1] - fb[3] > TAB_CLEARANCE):
             continue
-        if tab.intersection(poly).area > _TAB_COLLISION_AREA:
+        if tab.distance(poly) < TAB_CLEARANCE:
             return False
     return True
 
@@ -1128,9 +1159,10 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     with the lower facet id - deterministic). Short edges get numbers
     but no tab (nothing to glue on).
 
-    Tabs never collide: each candidate tab is checked against every
-    other tab of its net and against the net's foreign facets, and on
-    a collision it walks a deterministic ladder - other side of the
+    Tabs never collide: each candidate tab must keep the TAB_CLEARANCE
+    kerf distance to every other tab of its net, to the net's foreign
+    facets, and to its own facet's other passes (winding slivers); on
+    a violation it walks a deterministic ladder - other side of the
     edge first, then a shrunk base (75 %, 50 %), then the tab is
     dropped (the edge keeps its number, so the glue pair stays
     complete in the assembly guide).

@@ -140,28 +140,64 @@ class TabPolygonBaseScaleTest(unittest.TestCase):
         self.assertIsNone(unfold._tab_polygon(poly, seg, base_scale=0.5))
 
 
+class OwnFacetGrazeTest(unittest.TestCase):
+    """Regression for two real teardrop tabs whose bodies grazed the
+    next pass of their own winding strip facet with (near-)zero overlap
+    area: the cut line still slices the surface, so the tab must be
+    rejected at full base and only the shrunk variants may survive."""
+
+    def setUp(self):
+        # U-shaped strip: legs x [0,14] and [19,40], 5 mm slot between
+        self.strip = Polygon([(0, 0), (40, 0), (40, 20), (19, 20),
+                              (19, 4), (14, 4), (14, 20), (0, 20)])
+        self.seg = ((14.0, 20.0), (14.0, 4.0))  # slot edge of left leg
+
+    def test_full_base_grazing_the_other_pass_is_rejected(self):
+        # the depth-5 tab reaches exactly to x=19, the other pass's
+        # boundary: zero-area graze, but the cut line touches
+        tab = unfold._tab_polygon(self.strip, self.seg)
+        self.assertIsNone(tab)
+
+    def test_shrunk_base_keeps_clearance_and_fits(self):
+        # the 50 % base (depth 2.8) ends at x=16.8: 2.2 mm clear of the
+        # other pass -> the ladder's shrink rung rescues the tab
+        tab = unfold._tab_polygon(self.strip, self.seg, base_scale=0.5)
+        self.assertIsNotNone(tab)
+        self.assertGreaterEqual(
+            tab.distance(Polygon([(19, 4), (40, 4), (40, 20), (19, 20)])),
+            unfold.TAB_CLEARANCE)
+
+
 class TabFitsTest(unittest.TestCase):
     def setUp(self):
         self.net = build_net([(0, 0, 30, 30), (0, -3, 30, 0)])
 
     def test_free_tab_fits(self):
-        tab = Polygon([(5, -3), (25, -3), (23, -8), (7, -8)])
+        # 5 mm below the foreign facet: well above the 1.0 mm clearance
+        tab = Polygon([(5, -10), (25, -10), (23, -15), (7, -15)])
         self.assertTrue(unfold._tab_fits(self.net, tab, 0, []))
+
+    def test_tab_within_clearance_of_a_foreign_facet_fails(self):
+        # only 0.5 mm below facet 1's bottom edge (y = -3): below the
+        # kerf clearance even though the overlap area is zero
+        tab = Polygon([(5, -3.5), (25, -3.5), (23, -8), (7, -8)])
+        self.assertFalse(unfold._tab_fits(self.net, tab, 0, []))
 
     def test_tab_overlapping_a_foreign_facet_fails(self):
         tab = Polygon([(5, -2.5), (25, -2.5), (23, -8), (7, -8)])
         self.assertFalse(unfold._tab_fits(self.net, tab, 0, []))
 
     def test_tab_overlapping_a_placed_tab_fails(self):
-        tab = Polygon([(5, -3), (25, -3), (23, -8), (7, -8)])
-        other = Polygon([(5, -3), (25, -3), (23, -6), (7, -6)])
+        tab = Polygon([(5, -10), (25, -10), (23, -15), (7, -15)])
+        other = Polygon([(5, -10), (25, -10), (23, -13), (7, -13)])
         self.assertFalse(
             unfold._tab_fits(self.net, tab, 0, [(other, other.bounds)]))
 
-    def test_point_touching_tabs_still_fit(self):
-        tab = Polygon([(5, -3), (25, -3), (23, -8), (7, -8)])
-        corner = Polygon([(25, -3), (30, -3), (30, -8), (25, -8)])
-        self.assertTrue(
+    def test_point_touching_tabs_count_as_collision(self):
+        # kerf rule: even a zero-area corner touch fuses the cut lines
+        tab = Polygon([(5, -10), (25, -10), (23, -15), (7, -15)])
+        corner = Polygon([(25, -10), (30, -10), (30, -15), (25, -15)])
+        self.assertFalse(
             unfold._tab_fits(self.net, tab, 0, [(corner, corner.bounds)]))
 
 
