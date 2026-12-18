@@ -331,6 +331,18 @@ class Net:
     # inside flags requesting MIRRORED rendering (engraved on the inside of
     # the folded model); None = no fitting spot was found (graceful skip)
     tag: tuple | None = None
+    # leader lines for numbers printed OUTSIDE their facet (sliver
+    # facets with no inward room): ((x1, y1), (x2, y2)) in the net
+    # frame, from the number's centre to its edge midpoint - a thin
+    # engraved line that tells the builder which edge the number
+    # belongs to; empty when every number found room inside its facet
+    # (or when leader lines are switched off)
+    leaders: list = field(default_factory=list)
+    # edge numbers dropped entirely because not even the outside
+    # fallback found a clear spot (tiny, densely labelled nets); the
+    # glue pairs stay complete in the assembly guide, the number is
+    # just missing on the sheet
+    omitted_numbers: int = 0
 
     def transform(self, fid: int, pts) -> np.ndarray:
         """Map local 2D points of facet fid into the net frame."""
@@ -663,12 +675,17 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
 
 
 def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
-                max_overlap: float = 0.01):
+                max_overlap: float = 0.01,
+                net_labels_mode: str = "outside",
+                orient_marks_mode: str = "outside",
+                leader_lines: bool = True):
     """Full pipeline: facets -> spanning tree -> nets (-> extra cuts).
 
     max_overlap: allowed self-overlap as a fraction of the net area;
     more fold edges are converted to cuts until the nets stay below it
-    (0 disables the extra cuts).
+    (0 disables the extra cuts). net_labels_mode / orient_marks_mode /
+    leader_lines configure the unified annotation pass (see
+    add_tabs_and_numbers).
 
     Returns (facets, nets, folds, cuts, face2facet, n_extra_cuts).
     """
@@ -698,7 +715,8 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
     if max_overlap > 0:
         n_extra = reduce_overlap(nets, facets, folds, cuts,
                                  mesh.vertices, max_overlap)
-    add_tabs_and_numbers(nets, facets, cuts, mesh.vertices)
+    add_tabs_and_numbers(nets, facets, cuts, mesh.vertices,
+                         net_labels_mode, orient_marks_mode, leader_lines)
     return facets, nets, folds, cuts, face2facet, n_extra
 
 
@@ -759,6 +777,18 @@ def _tab_polygon(poly: Polygon, seg: tuple) -> Polygon | None:
 # nothing fits, the search slides along the edge and widens, and only
 # as a last resort moves to the outside (see _place_label)
 _LABEL_OFFSETS = (1.5, 2.5, 4.0)
+
+# hard readability floor for engraved annotations (numbers, net name,
+# orientation mark): below roughly 1.5 mm the digits stop being legible
+# on lasered cardboard, so the font may shrink only down to this size
+# (from the 2.5 mm base that allows the 0.7 step but not 0.5)
+_MIN_LABEL_SIZE = 1.5
+
+
+def _font_shrinks(size: float) -> tuple:
+    """Font shrink steps that keep the result at or above the 1.5 mm
+    readability floor (the step list is shared by numbers and tags)."""
+    return tuple(s for s in (1.0, 0.7, 0.5) if size * s >= _MIN_LABEL_SIZE)
 
 
 def _label_angle(seg: tuple) -> float:
@@ -830,27 +860,33 @@ def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
 
 
 def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
-                 placed: list, avoid: list | None = None) -> tuple:
+                 placed: list, avoid: list | None = None) -> tuple | None:
     """Greedy label placement for one edge number.
 
     Long edges are placed first (caller sorts). The label lives INSIDE
     its own facet, parallel to and near its edge, and must satisfy two
     hard constraints: its bounding box stays fully within the facet
     polygon (so it never crosses a cut or fold line) and it does not
-    overlap an already placed number. Candidates are tried at
+    overlap an already placed annotation. Candidates are tried at
     increasing distance from the edge, then sliding along it in fixed
     steps. If the facet is too small the font shrinks in steps instead
-    of giving up; only when even the smallest size has no inward room
-    does the label move to the outside of the edge. There the box may
-    cross lines of the net: when the caller passes `avoid` geometry
-    (the net's fold lines plus its other facets), the fallback first
-    tries spots clear of it - crossing a fold line would hide the fold
-    direction, crossing a cut edge makes the number ambiguous - and
-    only degrades to possibly-crossing spots when nothing clear fits
-    (a slightly ambiguous number is better than a lost one).
+    of giving up, but never below the 1.5 mm readability floor; only
+    when even the smallest size has no inward room does the label move
+    to the outside of the edge. There the box may cross lines of the
+    net: when the caller passes `avoid` geometry (the net's fold lines
+    plus its other facets), the fallback first tries spots clear of it
+    - crossing a fold line would hide the fold direction, crossing a
+    cut edge makes the number ambiguous - and only degrades to
+    possibly-crossing spots when nothing clear fits (a slightly
+    ambiguous number beats a lost one; the leader line reconnects it
+    to its edge).
 
-    Returns (position, angle, used_size) - the caller must draw the
-    label at used_size and reserve its box at that size."""
+    Returns (position, angle, used_size, outside) with outside=True
+    when the label landed outside its facet (the caller draws the
+    leader line and reserves the box in the packing footprint), or
+    None when NO clear spot exists at all - the caller then omits the
+    number (an omitted number beats an overlapping one; the glue pair
+    stays complete in the assembly guide)."""
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
     length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
@@ -859,10 +895,11 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     mid = (p1 + p2) / 2.0
     angle = _label_angle(seg)
     inward = -out
+    shrinks = _font_shrinks(size)
     # prepared geometry makes the many containment probes cheap
     inside = shapely.prepared.prep(poly)
 
-    for shrink in (1.0, 0.7, 0.5):
+    for shrink in shrinks:
         s = size * shrink
         slide = 0.8 * s
         n_steps = int(length / (2.0 * slide))
@@ -875,20 +912,20 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
         for offset in _LABEL_OFFSETS:
             base = mid + inward * offset
             if fits(base):
-                return tuple(base), angle, s
+                return tuple(base), angle, s, False
             # slide along the edge (clamped to the edge extent) and retry
             for k in range(1, n_steps + 1):
                 for shift in (k * slide, -k * slide):
                     pos = base + d * shift
                     if fits(pos):
-                        return tuple(pos), angle, s
+                        return tuple(pos), angle, s, False
     # last resort: outside the facet (tiny/sliver facets). Containment
     # is impossible there, so containment cannot be a constraint any
     # more. With `avoid` geometry the strict tier first looks for spots
     # clear of fold lines and other facets; the permissive tier (or the
     # no-avoid call) accepts anything that keeps number-vs-number clear.
     for strict in ((True, False) if avoid else (False,)):
-        for shrink in (1.0, 0.7, 0.5):
+        for shrink in shrinks:
             s = size * shrink
             slide = 0.8 * s
             n_steps = int(length / (2.0 * slide))
@@ -904,17 +941,52 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
             for offset in _LABEL_OFFSETS:
                 base = mid + out * offset
                 if free(base):
-                    return tuple(base), angle, s
+                    return tuple(base), angle, s, True
                 for k in range(1, n_steps + 1):
                     for shift in (k * slide, -k * slide):
                         pos = base + d * shift
                         if free(pos):
-                            return tuple(pos), angle, s
-    return (tuple(mid + out * _LABEL_OFFSETS[0]), angle, size)
+                            return tuple(pos), angle, s, True
+    return None
+
+
+def _place_net_tag(net: Net, net_labels_mode: str,
+                   orient_marks_mode: str, placed: list) -> None:
+    """Place one net's name/orientation tag against `placed` boxes.
+
+    Shared by the unified annotator pass (which calls it BEFORE the
+    edge numbers so numbers keep clear of the tag from the start) and
+    by add_net_tags (which calls it for nets whose numbers already
+    exist). Adaptive font size down to the readability floor; skipped
+    gracefully when no facet offers a fitting spot."""
+    name_text = net.name if net_labels_mode != "none" else ""
+    side_msgid = "INSIDE" if orient_marks_mode == "inside" else "OUTSIDE"
+    side_word = _(side_msgid) if orient_marks_mode != "none" else ""
+    size = _STYLES["number"]["size"]
+    for shrink in _font_shrinks(size):
+        s = size * shrink
+        spot = _find_tag_spot(net, s, name_text, side_word, placed)
+        if spot is not None:
+            break
+    if spot is None:
+        return
+    net.tag = (spot[0], spot[1], s, name_text, side_msgid,
+               net_labels_mode == "inside",
+               orient_marks_mode == "inside")
+    # keep any future placement passes clear of this block
+    total_w, half_h, _ncx, _tcx, _wcx = _tag_metrics(
+        name_text, side_word, s)
+    cx, cy = spot
+    hx, hy = total_w / 2.0, half_h
+    placed.append(np.array([[cx - hx, cy - hy], [cx + hx, cy - hy],
+                            [cx + hx, cy + hy], [cx - hx, cy + hy]]))
 
 
 def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
-                         cuts: list, vertices: np.ndarray) -> None:
+                         cuts: list, vertices: np.ndarray,
+                         net_labels_mode: str = "outside",
+                         orient_marks_mode: str = "outside",
+                         leader_lines: bool = True) -> None:
     """Attach glue tabs and Pepakura-style edge numbers to the nets.
 
     Every cut edge connects two facet sides; both sides get the same
@@ -923,13 +995,24 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     with the lower facet id - deterministic). Short edges get numbers
     but no tab (nothing to glue on).
 
-    The numbers are placed in a SECOND pass: all label candidates of a
-    net are collected first, then placed greedily from the longest to
-    the shortest edge with an overlap check, so numbers stay legible
-    even on nets with many short edges (they sit inside their own
-    facet, rotated parallel to their edge, and slide along it or move
-    deeper into the facet when they collide).
+    This is the UNIFIED annotation pass: every net gets its name, then
+    - if label/mark modes are on - its name/orientation tag, and only
+    then the edge numbers, all against ONE shared collision registry
+    (no annotation can overlap another, whatever places first wins).
+    Numbers are placed greedily from the longest to the shortest edge:
+    they sit inside their own facet, rotated parallel to their edge,
+    and slide along it or move deeper into the facet when they
+    collide. The font shrinks in steps but never below the 1.5 mm
+    readability floor; when even the smallest font has no inward room
+    the number moves OUTSIDE its facet and - with leader_lines - gets
+    a thin engraved line back to its edge; when no clear outside spot
+    exists either, the number is omitted (net.omitted_numbers) rather
+    than printed illegibly overlapping something else.
     """
+    # names first: they are always set (metadata, assembly guide) even
+    # when both label modes are off
+    for i, net in enumerate(nets):
+        net.name = f"NET {i + 1:02d}"
     net_of = {fid: net for net in nets for fid in net.facets}
     size = _STYLES["number"]["size"]
     # Net is a mutable dataclass (unhashable), so key candidates by id
@@ -954,22 +1037,36 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         tab = _tab_polygon(net.polys[fid], segs[fid])
         if tab is not None:
             net.tabs.append((fid, tab, segs[fid], number))
-    # second pass: greedy placement per net, longest edges first
+    # unified placement pass per net: tag block first, then the numbers
+    # greedily from the longest to the shortest edge - all sharing one
+    # collision registry, so no two annotations can end up on top of
+    # each other
     for net_id, cands in candidates.items():
         net = next(n for n in nets if id(n) == net_id)
         cands.sort(
             key=lambda c: -float(np.linalg.norm(
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
+        placed: list = []
+        if net_labels_mode != "none" or orient_marks_mode != "none":
+            _place_net_tag(net, net_labels_mode, orient_marks_mode, placed)
         # avoidance geometry for the outside-facet fallback: fold lines
         # plus the other facets of this net (in the net frame)
         fold_lines = [LineString([p1, p2]) for p1, p2, _k in net.folds]
-        placed: list = []
         for fid, seg_t, number in cands:
             avoid = fold_lines + [poly for f, poly in net.polys.items()
                                   if f != fid]
-            text_pos, angle, used = _place_label(net.polys[fid], seg_t,
-                                                 number, size, placed,
-                                                 avoid)
+            result = _place_label(net.polys[fid], seg_t, number, size,
+                                  placed, avoid)
+            if result is None:
+                # no clear spot anywhere: omit instead of printing an
+                # illegible overlap (the glue pair stays in the guide)
+                net.omitted_numbers += 1
+                continue
+            text_pos, angle, used, outside = result
+            if outside and leader_lines:
+                mid = ((np.asarray(seg_t[0], dtype=float)
+                        + np.asarray(seg_t[1], dtype=float)) / 2.0)
+                net.leaders.append((tuple(text_pos), tuple(mid)))
             placed.append(_label_box(np.asarray(text_pos), angle,
                                      number, used))
             net.edge_numbers.append(
@@ -1069,42 +1166,22 @@ def add_net_tags(nets: list[Net], net_labels_mode: str,
 
     Every net always gets its name ("NET 01", ...) for the metadata;
     the tag itself is only placed when at least one element is on, and
-    gracefully skipped when no facet offers a fitting spot."""
+    gracefully skipped when no facet offers a fitting spot.
+
+    The full pipeline calls this logic INSIDE the unified annotation
+    pass (add_tabs_and_numbers) with the tag placed BEFORE the numbers;
+    this standalone form exists for callers that only want tags - it
+    reuses the exact same placement and honours already placed numbers
+    (the tag has to move, not the many small labels)."""
     for i, net in enumerate(nets):
         net.name = f"NET {i + 1:02d}"
     if net_labels_mode == "none" and orient_marks_mode == "none":
         return
-    size = _STYLES["number"]["size"]
     for net in nets:
-        name_text = net.name if net_labels_mode != "none" else ""
-        side_msgid = "INSIDE" if orient_marks_mode == "inside" else "OUTSIDE"
-        side_word = _(side_msgid) if orient_marks_mode != "none" else ""
-        # the tag must also avoid the already placed edge numbers, and
-        # the numbers were placed without knowing about tags - so the
-        # tag has to move, not them (it is one block per net, they are
-        # many small labels)
         placed = [_label_box(np.asarray(pos), angle, number, tsize)
                   for _fid, _seg, number, pos, angle, tsize
                   in net.edge_numbers]
-        # adaptive font size (same idea as _place_label): try the full
-        # size first, then shrink - a small tag beats no tag
-        for shrink in (1.0, 0.7, 0.5):
-            s = size * shrink
-            spot = _find_tag_spot(net, s, name_text, side_word, placed)
-            if spot is not None:
-                break
-        if spot is None:
-            continue
-        net.tag = (spot[0], spot[1], s, name_text, side_msgid,
-                   net_labels_mode == "inside",
-                   orient_marks_mode == "inside")
-        # keep any future placement passes clear of this block
-        total_w, half_h, _ncx, _tcx, _wcx = _tag_metrics(
-            name_text, side_word, s)
-        cx, cy = spot
-        hx, hy = total_w / 2.0, half_h
-        placed.append(np.array([[cx - hx, cy - hy], [cx + hx, cy - hy],
-                                [cx + hx, cy + hy], [cx - hx, cy + hy]]))
+        _place_net_tag(net, net_labels_mode, orient_marks_mode, placed)
 
 
 # ---------------------------------------------------------------------------
@@ -1341,8 +1418,8 @@ def _tag_svg(net: Net, dx: float, dy: float, rot: float,
 def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     """Write one sheet as grouped SVG: cuts (black), tabs (grey),
     mountain folds (red dash-dot), valley folds (blue dashed) and the
-    UNFOLD_TEXT marks (glue edge numbers plus the net name/orientation
-    tags).
+    UNFOLD_TEXT marks (glue edge numbers, leader lines plus the net
+    name/orientation tags).
 
     The groups are real SVG layers (inkscape:groupmode="layer") and
     carry the same UNFOLD_* names as the DXF layers, so laser software
@@ -1384,6 +1461,16 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
                 f'dominant-baseline="middle">{number}</text>')
+        # leader lines: numbers printed outside their facet get a thin
+        # engraved line back to their edge midpoint (drawn on the same
+        # UNFOLD_TEXT layer, same grey as the numbers)
+        for (fx, fy), (mx, my) in net.leaders:
+            x1, y1, x2, y2 = _svg_line((fx, fy), (mx, my),
+                                       dx, dy, sheet_h, rot)
+            nums.append(
+                f'<line x1="{x1:.3f}" y1="{y1:.3f}" x2="{x2:.3f}" '
+                f'y2="{y2:.3f}" stroke="{_STYLES["number"]["fill"]}" '
+                f'stroke-width="0.2"/>')
         if net.tag is not None:
             tags.extend(_tag_svg(net, dx, dy, rot, sheet_h))
 
@@ -1464,8 +1551,8 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
 
     Layers: UNFOLD_CUT (black), UNFOLD_TAB (grey), UNFOLD_FOLD_MTN
     (red dash-dot equivalent: linetype DASHDOT), UNFOLD_FOLD_VAL (blue,
-    DASHED) and UNFOLD_TEXT for the glue edge numbers, the net names
-    and the orientation marks."""
+    DASHED) and UNFOLD_TEXT for the glue edge numbers, the leader
+    lines, the net names and the orientation marks."""
     ezdxf = slicer._import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
@@ -1512,6 +1599,14 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                             "rotation": round(angle + rot, 1)},
             ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+        # leader lines: same vocabulary as the SVG (thin engraved line
+        # from an outside number back to its edge midpoint)
+        for (fx, fy), (mx, my) in net.leaders:
+            (fxr, fyr), (mxr, myr) = (_xform_rot(fx, fy, rot),
+                                      _xform_rot(mx, my, rot))
+            msp.add_line((round(fxr + dx, 3), round(fyr + dy, 3)),
+                         (round(mxr + dx, 3), round(myr + dy, 3)),
+                         dxfattribs={"layer": "UNFOLD_TEXT"})
         if net.tag is not None:
             _tag_dxf(msp, ezdxf, net, dx, dy, rot)
     doc.saveas(path)
@@ -2001,11 +2096,10 @@ def run(args) -> None:
     mesh = slicer.load_mesh(str(args.input), args.scale, args.height)
     facets, nets, folds, cuts, face2facet, n_extra = unfold_mesh(
         mesh, merge=not args.unfold_no_merge,
-        max_overlap=args.unfold_max_overlap / 100.0)
-    # net names + label/orientation tags (user selectable via
-    # --unfold-net-labels / --unfold-orient-marks); placement reuses the
-    # edge-number collision logic and skips gracefully when nothing fits
-    add_net_tags(nets, args.unfold_net_labels, args.unfold_orient_marks)
+        max_overlap=args.unfold_max_overlap / 100.0,
+        net_labels_mode=args.unfold_net_labels,
+        orient_marks_mode=args.unfold_orient_marks,
+        leader_lines=not args.unfold_no_leader_lines)
 
     def edge_length(_a, _b, vi, vj) -> float:
         return float(np.linalg.norm(mesh.vertices[vi] - mesh.vertices[vj]))

@@ -1436,6 +1436,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "reads correctly when the folded model is "
                                "viewed from the inside (default: "
                                "outside)"))
+    parser.add_argument("--unfold-no-leader-lines", action="store_true",
+                        help=_("--unfold: omit the leader lines that "
+                               "connect numbers printed outside their "
+                               "facet to their edge; by default the "
+                               "lines are drawn"))
     parser.add_argument("--unfold-max-overlap", type=float, default=1.0,
                         metavar=_("PCT"),
                         help=_("--unfold: max allowed net self-overlap in "
