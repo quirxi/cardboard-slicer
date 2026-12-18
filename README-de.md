@@ -543,7 +543,10 @@ passende Kantennummern ergänzt (dieselbe Nummer markiert beide Seiten jeder
 Klebekante) und die Netze auf die Bögen genestet. Jede Nummer wird in der
 eigenen Facette nahe ihrer Kante und parallel zu ihr graviert; die Schrift
 verkleinert sich stufenweise, wenn eine Facette zu klein ist, sodass
-Nummern nie eine Schnitt- oder Falzlinie kreuzen.
+Nummern nie eine Schnitt- oder Falzlinie kreuzen. Bei schmalen Facetten
+ohne Platz nach innen weicht die Nummer knapp außerhalb der Facette aus
+und bevorzugt dabei eine Stelle, die Falzlinien und Nachbarfacetten
+frei lässt.
 
 ![Unfold](docs/images/unfold.png)
 
@@ -551,11 +554,11 @@ Nummern nie eine Schnitt- oder Falzlinie kreuzen.
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
-Das SVG gruppiert die Ausgabe nach Operation – `cuts`, `tabs`,
-`fold-mountain`, `fold-valley` und `numbers` – damit die Lasersoftware
-unterschiedliche Leistungen zuweisen kann (durchtrennen / Falze ritzen). In
-der DXF-Datei erscheint dieselbe Aufteilung als Layer `UNFOLD_CUT`,
-`UNFOLD_TAB`, `UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` und `UNFOLD_TEXT`.
+Das SVG gruppiert die Ausgabe in echte Layer `UNFOLD_CUT`, `UNFOLD_TAB`,
+`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` und `UNFOLD_TEXT` (in Inkscape
+ein-/ausblendbar), damit die Lasersoftware
+unterschiedliche Leistungen zuweisen kann (durchtrennen / Falze ritzen) – in
+der DXF-Datei erscheinen dieselben Layer unter denselben Namen.
 Hinweis zu den `inside`-Modi: gespiegelter DXF-Text nutzt einen
 negativen TEXT-Breitenfaktor, den AutoCAD/ODA-Viewer berücksichtigen,
 aber nicht jeder schlichte Viewer – prüfe dein Werkzeug oder weiche

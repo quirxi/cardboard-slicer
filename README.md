@@ -520,8 +520,10 @@ set of cuts, fold lines are marked as **mountain** or **valley**, glue
 tabs and matching edge numbers (the same number marks both sides of
 every glue edge) are added, and the nets are nested onto the sheets.
 Each number is engraved inside its own facet near its edge, parallel
-to it; the font shrinks in steps when a facet is too small, so
-numbers never cross a cut or fold line.
+to it; the font shrinks in steps when a facet is too small, so numbers
+never cross a cut or fold line. On sliver facets with no inward room
+the number falls back just outside the facet and then prefers a spot
+that stays clear of fold lines and neighbouring facets.
 
 ![Unfold](docs/images/unfold.png)
 
@@ -529,11 +531,11 @@ numbers never cross a cut or fold line.
 python3 slicer.py tests/bunny-lowpoly/bunny-lowpoly.stl --unfold --format svg dxf --output-dir out_unfold
 ```
 
-The SVG groups the output by operation – `cuts`, `tabs`,
-`fold-mountain`, `fold-valley` and `numbers` – so the laser software
-can assign different powers (cut through / score the folds). In DXF the
-same split appears as the layers `UNFOLD_CUT`, `UNFOLD_TAB`,
-`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` and `UNFOLD_TEXT`. Caveat for the
+The SVG groups the output into the real layers `UNFOLD_CUT`, `UNFOLD_TAB`,
+`UNFOLD_FOLD_MTN`, `UNFOLD_FOLD_VAL` and `UNFOLD_TEXT` (visible/hideable in
+Inkscape), so the laser software
+can assign different powers (cut through / score the folds) - in DXF the
+same layers appear by the same names. Caveat for the
 `inside` modes: mirrored DXF text uses a negative TEXT width factor,
 which AutoCAD/ODA viewers honour but not every lightweight viewer
 does – check your tool or fall back to `outside`.
