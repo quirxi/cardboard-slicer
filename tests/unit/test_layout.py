@@ -77,6 +77,38 @@ class NestedLayoutTest(unittest.TestCase):
         grown = unfold.net_outline(net)
         self.assertGreater(grown.area, outline.area)
 
+    def test_net_outline_fills_holes(self):
+        """The packer fills hollow interiors by design (the layering
+        mode nests inner layers inside a hollow part's outer ring); a
+        net footprint must not offer its hole as free packing space, or
+        a whole other net lands inside this one."""
+        ring = Polygon([(0, 0), (60, 0), (60, 60), (0, 60)],
+                       [[(20, 20), (40, 20), (40, 40), (20, 40)]])
+        net = unfold.Net()
+        net.polys[0] = ring
+        outline = unfold.net_outline(net)
+        self.assertEqual(len(outline.interiors), 0)
+        self.assertTrue(outline.covers(ring))
+
+    def test_no_net_is_nested_inside_another_net(self):
+        """A big annulus net and a small net share a sheet: the small
+        net's footprint must never end up fully inside the big one
+        (its hole is filled, so there is no free space to exploit)."""
+        big = unfold.Net()
+        big.polys[0] = Polygon([(0, 0), (60, 0), (60, 60), (0, 60)],
+                               [[(20, 20), (40, 20), (40, 40), (20, 40)]])
+        small = make_net(0, 0, 10, 10)
+        sheets = unfold.layout_nets_nested([big, small], 100.0, 100.0, 5.0)
+        placed = [translate(
+            unfold.slicer.rotate_poly(unfold.net_outline(net), rot), dx, dy)
+            for sheet in sheets
+            for net, (dx, dy, rot) in sheet]
+        self.assertEqual(len(placed), 2)
+        for i, a in enumerate(placed):
+            for j, b in enumerate(placed):
+                if i != j:
+                    self.assertFalse(a.contains(b))
+
 
 if __name__ == "__main__":
     unittest.main()

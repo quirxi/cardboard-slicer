@@ -40,7 +40,7 @@ import numpy as np
 import trimesh
 from shapely.affinity import affine_transform as _affine
 from shapely.geometry.base import BaseGeometry
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 import shapely
@@ -2069,7 +2069,12 @@ def net_outline(net: Net) -> Polygon:
     no inward room). Outside labels become part of the footprint so the
     packer reserves their room and they can never reach a neighbour
     net's geometry or labels; a thin connector keeps each label fused
-    to its net instead of exploding the convex-hull fallback."""
+    to its net instead of exploding the convex-hull fallback.
+
+    The footprint never keeps holes: the packer treats hollow interiors
+    as free packing space (by design, for hollow layering parts), and a
+    net placed inside another net's hole would look like a layout bug
+    and confuse the builder."""
     outline = _coverage_union(
         [*net.polys.values(), *(t[1] for t in net.tabs)]).buffer(0)
     extras = []
@@ -2097,6 +2102,16 @@ def net_outline(net: Net) -> Polygon:
                 break
         else:  # truly disjoint net: pack its (safe) convex hull
             outline = outline.convex_hull
+    # Drop the interior rings: the packer deliberately fills hollow
+    # interiors (the layering mode nests inner layers inside a hollow
+    # part's outer ring). A net's footprint must not offer that free
+    # space, or a whole other net gets packed into this net's hole and
+    # the sheet reads as broken even though no material ever overlaps.
+    if outline.geom_type == "Polygon":
+        outline = Polygon(outline.exterior)
+    else:
+        outline = MultiPolygon(
+            [Polygon(g.exterior) for g in outline.geoms])
     return outline
 
 
@@ -2110,7 +2125,8 @@ def layout_nets_nested(nets: list[Net], sheet_w: float, sheet_h: float,
     mode uses - so nets keep a real cutting gap (margin) and spill onto
     more sheets instead of being squeezed together. Nets may be
     rotated; the placement (dx, dy, rot) is applied to every net
-    element at export time.
+    element at export time. The footprints carry no holes (see
+    net_outline), so a net is never nested inside another net.
 
     Returns sheets; each sheet is a list of (net, (dx, dy, rot)).
     """

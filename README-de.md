@@ -591,7 +591,8 @@ Schnittausswahl ist geplant (`--unfold-cuts FILE`).
 Die Netze werden mit der echten Nesting-Engine gepackt (derselbe
 8-Strategien-Packer wie im Layering-Modus), behalten also einen echten
 Schnittabstand und wandern auf weitere Bögen, statt sich zu überlappen.
-`--unfold-no-nest` fällt auf das einfache Regal-Layout von links nach
+Die Fußabdrücke der Netze behalten keine Löcher, damit kein Netz im
+Ausschnitt eines anderen landet. `--unfold-no-nest` fällt auf das einfache Regal-Layout von links nach
 rechts zurück (Debug-Hilfe). Für Papercraft etwa 200-500 Faces anpeilen
 und vorher mit `--reduce-faces` reduzieren (siehe oben) – bei dieser
 Auflösung lassen sich stark gekrümmte Scans deutlich sauberer entfalten.
