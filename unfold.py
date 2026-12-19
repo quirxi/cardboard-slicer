@@ -1320,11 +1320,23 @@ def _tab_inward(tab: Polygon, seg: tuple, footprint: tuple) -> bool:
     return False
 
 
-# inward offsets tried in order when placing an edge number: the number
-# sits INSIDE its own facet close to its edge (papercraft style); if
-# nothing fits, the search slides along the edge and widens, and only
-# as a last resort moves to the outside (see _place_label)
-_LABEL_OFFSETS = (1.5, 2.5, 4.0)
+# gap between a number's label box and its own cut line, tried in
+# order when placing an edge number: the number sits INSIDE its own
+# facet close to its edge (papercraft style). The gap is measured from
+# the BOX edge, not the box centre, so every number keeps the same
+# visible distance from its edge; later tiers only widen the gap when
+# nothing fits closer, and the search slides along the edge within a
+# tier before widening (see _place_label)
+_LABEL_EDGE_GAPS = (0.8, 2.0, 3.5)
+
+# uniform size for the classic edge numbers (partner edges of tabbed
+# pairs, tabless pairs, outside fallbacks). Optimizing the size per
+# edge made equal-length edges alternate between 2.5 and 1.75 mm
+# depending on the local facet width behind them - deterministic, but
+# it reads as random size jumping along a row of edges. One global
+# size keeps every edge number looking the same; the ON-TAB numbers
+# keep their own ladder (a bigger tab earns bigger digits).
+EDGE_NUMBER_SIZE = 1.75
 
 # clearance between an edge number's label box and any glue tab
 # outline (mm): the tab gets CUT out along that outline, so digits
@@ -1514,7 +1526,12 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     mid = (p1 + p2) / 2.0
     angle = _label_angle(seg)
     inward = -out
-    shrinks = _font_shrinks(size)
+    # size ladder: the caller's base size plus a last-resort step down
+    # to the readability floor (kept so a uniform base size does not
+    # turn tight spots into omissions)
+    shrinks = tuple(dict.fromkeys(
+        _font_shrinks(size)
+        + (((_MIN_LABEL_SIZE / size),) if size > _MIN_LABEL_SIZE else ())))
     # prepared geometry makes the many containment probes cheap
     inside = shapely.prepared.prep(poly)
     # hard no-go zones (glue tab outlines): a number may never sit on
@@ -1538,8 +1555,11 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
                     and _label_free(pos, angle, number, s, placed)
                     and not blocked(box))
 
-        for offset in _LABEL_OFFSETS:
-            base = mid + inward * offset
+        half_w = 0.6 * s
+        for edge_gap in _LABEL_EDGE_GAPS:
+            # box EDGE (not centre) keeps the gap to the cut line, so
+            # all numbers of one size sit at the same visible distance
+            base = mid + inward * (edge_gap + half_w)
             if fits(base):
                 return tuple(base), angle, s, False
             # slide along the edge (clamped to the edge extent) and retry
@@ -1569,8 +1589,9 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
                     return True
                 return not any(box.intersects(g) for g in avoid)
 
-            for offset in _LABEL_OFFSETS:
-                base = mid + out * offset
+            half_w = 0.6 * s
+            for edge_gap in _LABEL_EDGE_GAPS:
+                base = mid + out * (edge_gap + half_w)
                 if free(base):
                     return tuple(base), angle, s, True
                 for k in range(1, n_steps + 1):
@@ -1812,8 +1833,8 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             avoid = fold_lines + [poly for f, poly in net.polys.items()
                                   if f != fid]
             blockers = [tab_blocker] if tab_blocker is not None else None
-            result = _place_label(net.polys[fid], seg_t, number, size,
-                                  placed, avoid, blockers)
+            result = _place_label(net.polys[fid], seg_t, number,
+                                  EDGE_NUMBER_SIZE, placed, avoid, blockers)
             if result is None:
                 # no clear spot anywhere: omit instead of printing an
                 # illegible overlap (the glue pair stays in the guide)
