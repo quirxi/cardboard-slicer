@@ -8,6 +8,11 @@ and is scored as a fold line (same mountain/valley kind as the cut
 pair's virtual fold - the tab folds up together with the partner
 facet). The exports must reflect that: cut rings lose their tab base
 segments and the tab outline is drawn open.
+
+Interior fold edges are likewise uncuttable: two neighbouring facets
+stay attached along their shared edge, so the cut rings must also
+lose every fold edge (and with it the cut slivers of degenerate
+hair-thin band facets, whose whole outline consists of fold edges).
 """
 import sys
 import unittest
@@ -140,6 +145,87 @@ class CutLineInterruptionTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         c = lines[0]
         self.assertEqual(c[0], c[-1])  # closed ring unchanged
+
+
+class FoldEdgeNotCutTest(unittest.TestCase):
+    """_cut_lines must remove interior fold edges from the facet rings.
+
+    Two neighbouring facets stay attached along their shared edge: the
+    laser must not sever the fold. Before the fix each ring kept the
+    shared edge (once per neighbour, so twice in total), and every
+    fold line was drawn - and would be cut - as a black line running
+    right under the mountain/valley marks.
+    """
+
+    def test_shared_edge_is_removed_from_both_rings(self):
+        net = unfold.Net()
+        net.facets = [0, 1]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        net.polys[1] = Polygon([(10, 0), (20, 0), (20, 10), (10, 10)])
+        net.placement[0] = (np.eye(2), np.zeros(2))
+        net.placement[1] = (np.eye(2), np.zeros(2))
+        net.folds = [((10.0, 0.0), (10.0, 10.0), "valley")]
+        lines = [LineString(c) for c in unfold._cut_lines(net)]
+        fold = LineString([(10.0, 0.0), (10.0, 10.0)])
+        # no cut line covers the fold any more
+        for line in lines:
+            self.assertLess(line.intersection(fold).length, 1e-6)
+        # both rings lost their shared edge: every remaining piece is
+        # open and lives strictly on one side of the fold
+        for line in lines:
+            self.assertFalse(line.is_closed)
+        # the cut pieces plus the fold edge (counted once per ring)
+        # reunite to the original rings (places=4: the 1e-6 fold
+        # buffers shave sub-nanometre slivers)
+        cut_len = sum(line.length for line in lines)
+        ring_len = sum(LineString(r).length
+                       for poly in net.polys.values()
+                       for r in [poly.exterior, *poly.interiors])
+        self.assertAlmostEqual(cut_len + 2.0 * fold.length, ring_len,
+                               places=4)
+
+    def test_fold_edge_may_be_only_part_of_a_ring_edge(self):
+        # a T-junction: the fold covers only the middle of the shared
+        # ring edge, the ring must split into pieces around it
+        net = unfold.Net()
+        net.facets = [0, 1]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        net.polys[1] = Polygon([(4, 10), (6, 10), (6, 14), (4, 14)])
+        net.placement[0] = (np.eye(2), np.zeros(2))
+        net.placement[1] = (np.eye(2), np.zeros(2))
+        net.folds = [((4.0, 10.0), (6.0, 10.0), "mountain")]
+        lines = [LineString(c) for c in unfold._cut_lines(net)]
+        fold = LineString([(4.0, 10.0), (6.0, 10.0)])
+        for line in lines:
+            self.assertLess(line.intersection(fold).length, 1e-6)
+        # facet 1's ring is a closed rectangle minus its bottom edge:
+        # one open U (length 10 minus the 1e-6 buffer shaves); facet
+        # 0's top edge keeps its two outer shoulders
+        u_shapes = [ln for ln in lines
+                    if abs(ln.length - (2.0 + 2.0 * 4.0)) < 1e-4]
+        self.assertEqual(len(u_shapes), 1)
+
+    def test_hairline_band_made_of_folds_keeps_no_outline(self):
+        # a degenerate 0.01 mm band facet whose two long sides are both
+        # fold edges: after the fold differencing nothing cuttable may
+        # remain of its outline - it folds flat onto its neighbour
+        net = unfold.Net()
+        net.facets = [0, 1, 2]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        net.polys[1] = Polygon([(10, 0), (20, 0), (20, 10), (10, 10)])
+        net.polys[2] = Polygon([(20, 0), (20.01, 0),
+                                (20.01, 10), (20, 10)])
+        for i in range(3):
+            net.placement[i] = (np.eye(2), np.zeros(2))
+        net.folds = [((10.0, 0.0), (10.0, 10.0), "valley"),
+                     ((20.0, 0.0), (20.0, 10.0), "valley"),
+                     ((20.01, 0.0), (20.01, 10.0), "valley")]
+        fold1 = LineString([(20.0, 0.0), (20.0, 10.0)])
+        fold2 = LineString([(20.01, 0.0), (20.01, 10.0)])
+        for coords in unfold._cut_lines(net):
+            line = LineString(coords)
+            self.assertLess(line.intersection(fold1).length, 1e-6)
+            self.assertLess(line.intersection(fold2).length, 1e-6)
 
 
 class NumberOnTabTest(unittest.TestCase):
