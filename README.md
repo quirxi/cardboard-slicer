@@ -587,7 +587,9 @@ readability floor for lasered cardboard). Numbers that find no inward
 room move outside their facet and get a thin engraved leader line back
 to their edge (`--unfold-no-leader-lines` omits the lines); a number
 that has no clear spot anywhere is left off the sheet entirely - its
-glue pair still appears in the assembly guide. Numbers belonging to a
+glue pair still appears in the assembly guide. Every edge number also
+keeps a 0.2 mm clearance from all glue tab outlines (a number printed
+across a tab would be severed by the tab's cut). Numbers belonging to a
 tabbed glue pair are engraved directly on the tab with a kerf-safe
 margin, shrinking down to a 1.0 mm floor there (edge labels keep the
 1.5 mm floor - on the tab the digits travel with their partner, so a
@@ -617,7 +619,7 @@ color (LightBurn & co.) see the same structure:
 
 | Layer | Content | Typical operation |
 |---|---|---|
-| `UNFOLD_CUT` (black) | net outlines and holes (fold edges and tab bases stay uncut - folds are scored instead) | Cut, full power |
+| `UNFOLD_CUT` (black) | net outlines and holes (fold edges and tab bases stay uncut - folds are scored instead; degenerate hair-thin facets narrower than any kerf stay attached and fold flat) | Cut, full power |
 | `UNFOLD_TAB` (grey `#888888`) | glue tabs (cut around them - they stay attached at their scored fold base) | Cut, full power |
 | `UNFOLD_FOLD_MTN` (red `#cc0000`) | mountain folds | Score, low power |
 | `UNFOLD_FOLD_VAL` (blue `#0066cc`) | valley folds | Score, low power (or skip and crease by hand) |

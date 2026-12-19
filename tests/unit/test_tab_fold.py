@@ -205,6 +205,34 @@ class FoldEdgeNotCutTest(unittest.TestCase):
                     if abs(ln.length - (2.0 + 2.0 * 4.0)) < 1e-4]
         self.assertEqual(len(u_shapes), 1)
 
+    def test_hairline_slivers_cut_side_is_removed_too(self):
+        # a hair-thin band whose left side is a fold (tree edge) and
+        # whose right side is a cut pair: the fold side was already
+        # removed, but the cut side used to survive as an uncuttable
+        # slit - and rendered as a spurious black line next to the
+        # score marks. It must go as well: the band folds flat instead.
+        net = unfold.Net()
+        net.facets = [0, 1, 2]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        net.polys[1] = Polygon([(10, 0), (20, 0), (20, 10), (10, 10)])
+        # 0.05 mm band: mean ring width 2 * 0.5 / 20.1 ~ 0.05 mm,
+        # below the 0.2 mm sliver threshold
+        net.polys[2] = Polygon([(20, 0), (20.05, 0),
+                                (20.05, 10), (20, 10)])
+        for i in range(3):
+            net.placement[i] = (np.eye(2), np.zeros(2))
+        net.folds = [((10.0, 0.0), (10.0, 10.0), "valley")]
+        lines = [LineString(c) for c in unfold._cut_lines(net)]
+        band_left = LineString([(20.0, 0.0), (20.0, 10.0)])
+        band_right = LineString([(20.05, 0.0), (20.05, 10.0)])
+        for line in lines:
+            self.assertLess(line.intersection(band_left).length, 1e-6)
+            self.assertLess(line.intersection(band_right).length, 1e-6)
+        # facet 0 keeps its U (30 mm), facet 1 keeps only its bottom
+        # and top edges (10 mm each); the shared sliver edge is gone
+        cut_len = sum(line.length for line in lines)
+        self.assertAlmostEqual(cut_len, 50.0, places=3)
+
     def test_hairline_band_made_of_folds_keeps_no_outline(self):
         # a degenerate 0.01 mm band facet whose two long sides are both
         # fold edges: after the fold differencing nothing cuttable may
@@ -226,6 +254,38 @@ class FoldEdgeNotCutTest(unittest.TestCase):
             line = LineString(coords)
             self.assertLess(line.intersection(fold1).length, 1e-6)
             self.assertLess(line.intersection(fold2).length, 1e-6)
+
+
+class EdgeNumberTabClearanceTest(unittest.TestCase):
+    """Edge numbers must never sit on top of a glue tab outline.
+
+    A tab gets CUT out along its outline, so a label crossing it would
+    be severed - and even a merely touching label reads as garbled at
+    print size. The caller passes the net's tab outlines (buffered) as
+    hard blockers; the label must slide along its edge or shrink to
+    keep clear.
+    """
+
+    def test_label_slides_off_a_tab_blocker(self):
+        poly = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        seg = ((40.0, 0.0), (40.0, 20.0))
+        # a tab juts into the facet right at the label's default spot
+        blocker = Polygon([(36, 6), (40, 6), (40, 14), (36, 14)])
+        result = unfold._place_label(poly, seg, 430, 2.5, placed=[],
+                                     blockers=[blocker])
+        self.assertIsNotNone(result)
+        pos, angle, size, outside = result
+        self.assertFalse(outside)
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 430, size))
+        self.assertFalse(box.intersects(blocker))
+        self.assertTrue(poly.buffer(-0.25).contains(box))
+        # sanity: without the blocker the label lands ON the tab
+        plain = unfold._place_label(poly, seg, 430, 2.5, placed=[])
+        self.assertIsNotNone(plain)
+        ppos, pangle, psize, _poutside = plain
+        pbox = Polygon(unfold._label_box(np.asarray(ppos), pangle,
+                                         430, psize))
+        self.assertTrue(pbox.intersects(blocker))
 
 
 class NumberOnTabTest(unittest.TestCase):
