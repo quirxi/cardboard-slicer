@@ -619,7 +619,7 @@ color (LightBurn & co.) see the same structure:
 
 | Layer | Content | Typical operation |
 |---|---|---|
-| `UNFOLD_CUT` (black) | net outlines and holes (fold edges and tab bases stay uncut - folds are scored instead; degenerate hair-thin facets narrower than any kerf stay attached and fold flat) | Cut, full power |
+| `UNFOLD_CUT` (black) | net outlines and holes (fold edges and tab bases stay uncut - folds are scored instead; hair-thin degenerate facets keep only the outline parts that hug a fold, a tab base or a regular neighbour - their free outline, e.g. a degenerated hole rim, stays cut so outlines remain closed) | Cut, full power |
 | `UNFOLD_TAB` (grey `#888888`) | glue tabs (cut around them - they stay attached at their scored fold base) | Cut, full power |
 | `UNFOLD_FOLD_MTN` (red `#cc0000`) | mountain folds | Score, low power |
 | `UNFOLD_FOLD_VAL` (blue `#0066cc`) | valley folds | Score, low power (or skip and crease by hand) |

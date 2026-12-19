@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -233,6 +234,56 @@ class FoldEdgeNotCutTest(unittest.TestCase):
         cut_len = sum(line.length for line in lines)
         self.assertAlmostEqual(cut_len, 50.0, places=3)
 
+    def test_sliver_free_outline_stays_cut(self):
+        # the inverse rule: a hair-thin band whose outline is NOWHERE
+        # near a fold, a tab base or a regular neighbour ring carries
+        # genuine net silhouette (e.g. a hole rim that degenerated into
+        # a hair-thin annulus band). Dropping it used to erase whole
+        # hole boundaries from the cut layer - it must stay cut.
+        net = unfold.Net()
+        net.facets = [0, 1]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        # 0.1 mm band placed 5 mm away from facet 0: its outline hugs
+        # nothing, so the whole ring survives in the cut layer
+        net.polys[1] = Polygon([(15, 0), (15.1, 0),
+                                (15.1, 10), (15, 10)])
+        for i in range(2):
+            net.placement[i] = (np.eye(2), np.zeros(2))
+        net.folds = []
+        lines = [LineString(c) for c in unfold._cut_lines(net)]
+        band = unary_union([LineString([(15.0, 0.0), (15.0, 10.0)]),
+                            LineString([(15.1, 0.0), (15.1, 10.0)]),
+                            LineString([(15.0, 0.0), (15.1, 0.0)]),
+                            LineString([(15.0, 10.0), (15.1, 10.0)])])
+        cut_u = unary_union([ln.buffer(1e-6) for ln in lines])
+        self.assertLess(band.difference(cut_u).length, 1e-6)
+
+    def test_sliver_hole_rim_of_annulus_stays_cut(self):
+        # the real-world #119 case: a hair-thin ANNULUS band around a
+        # hole. Its two rims are ~0.1 mm apart but share NOTHING with
+        # the regular facets' rings, so both rims are silhouette and
+        # must remain cut (only the parts hugging a fold may go).
+        net = unfold.Net()
+        net.facets = [0, 1]
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        # 30 x 1 annulus with a 28 x 0.8 hole: mean ring width
+        # 2 * (30 - 22.4) / 116 ~ 0.13 mm < the 0.2 mm threshold
+        band = Polygon([(20, 0), (50, 0), (50, 1), (20, 1)],
+                       holes=[[(22, 0.1), (48, 0.1),
+                               (48, 0.9), (22, 0.9)]])
+        self.assertLess(2.0 * band.area / band.length,
+                        unfold._SLIVER_WIDTH_MM)
+        net.polys[1] = band
+        for i in range(2):
+            net.placement[i] = (np.eye(2), np.zeros(2))
+        net.folds = []
+        cut_u = unary_union([LineString(c).buffer(1e-6)
+                             for c in unfold._cut_lines(net)])
+        # both rims of the hole stay cut
+        for y in (0.1, 0.9):
+            rim = LineString([(22, y), (48, y)])
+            self.assertLess(rim.difference(cut_u).length, 1e-6)
+
     def test_hairline_band_made_of_folds_keeps_no_outline(self):
         # a degenerate 0.01 mm band facet whose two long sides are both
         # fold edges: after the fold differencing nothing cuttable may
@@ -355,6 +406,25 @@ class NumberOnTabTest(unittest.TestCase):
                                         size, unfold.TAB_NUMBER_PAD))
         self.assertTrue(tab.buffer(-0.25).contains(box))
         self.assertAlmostEqual(abs(angle) % 180.0, 90.0, places=6)
+
+    def test_skewed_small_tab_rescued_by_the_extra_tight_pass(self):
+        # real-world #119 case (a small SKEWED tab on a degenerate
+        # annulus band, shifted to the origin): base ~6.3 mm but the
+        # body slants so much that even the 1.0 mm floor font has no
+        # room at the 0.4 mm TAB_NUMBER_MARGIN. The final pass retries
+        # with the extra-tight TAB_NUMBER_TIGHT_MARGIN region and a
+        # finer candidate grid, so the number still lands ON the tab.
+        tab = Polygon([(5.54, 4.78), (0.79, 0.69),
+                       (3.89, 0.46), (5.31, 1.69)])
+        seg = ((6.33, 5.47), (0.0, 0.0))
+        result = unfold._place_number_on_tab(tab, seg, 401, 2.5)
+        self.assertIsNotNone(result)
+        pos, angle, size = result
+        self.assertEqual(size, unfold.TAB_NUMBER_MIN_SIZE)
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 401,
+                                        size, unfold.TAB_NUMBER_PAD))
+        self.assertTrue(tab.buffer(-unfold.TAB_NUMBER_TIGHT_MARGIN)
+                        .contains(box))
 
     def test_tabbed_pair_numbers_only_the_partner_edge(self):
         polys, offsets, cuts = wide_slot_world()
