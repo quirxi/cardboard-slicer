@@ -526,8 +526,10 @@ through. When a glue pair has a tab, the pair number is engraved right on
 the tab (Pepakura style) and only the partner edge carries the number;
 tabless pairs mark both of their edges with the same number.
 Each number is engraved inside its own facet near its edge, parallel
-to it; the font shrinks in steps when a facet is too small, so numbers
-never cross a cut or fold line. On sliver facets with no inward room
+to it. Edge numbers all share one uniform size (1.75 mm) so a row of
+edges never alternates between big and small digits, and every label
+keeps the same visible gap to its cut line; on-tab numbers scale with
+the tab. On sliver facets with no inward room
 the number falls back just outside the facet and then prefers a spot
 that stays clear of fold lines and neighbouring facets.
 

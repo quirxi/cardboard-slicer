@@ -59,6 +59,24 @@ class BoxesOverlapTest(unittest.TestCase):
         self.assertFalse(unfold._boxes_overlap(a, b))
 
 
+class EdgeGapTest(unittest.TestCase):
+    def test_box_edge_keeps_a_constant_gap_to_the_edge(self):
+        """The placement gap is measured from the label BOX edge, not
+        the box centre: every number of a given size keeps the same
+        visible distance to its cut line (the old fixed centre offsets
+        made the visual gap jump between 0 and 1+ mm on equal edges)."""
+        from shapely.geometry import LineString
+        square = Polygon([(0, 0), (40, 0), (40, 40), (0, 40)])
+        seg = ((5, 0), (35, 0))
+        for size in (unfold.EDGE_NUMBER_SIZE, 2.5):
+            pos, angle, s, _out = unfold._place_label(
+                square, seg, 7, size, [])
+            box = Polygon(unfold._label_box(np.asarray(pos), angle, 7, s))
+            self.assertAlmostEqual(
+                box.distance(LineString(seg)),
+                unfold._LABEL_EDGE_GAPS[0], places=6)
+
+
 class PlaceLabelTest(unittest.TestCase):
     def test_number_is_placed_inside_the_facet(self):
         square = Polygon([(0, 0), (40, 0), (40, 40), (0, 40)])

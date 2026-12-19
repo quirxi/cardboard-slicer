@@ -61,6 +61,22 @@ def box_of(net, number: int) -> np.ndarray:
     raise AssertionError(f"number {number} not placed")
 
 
+class EdgeNumberSizeTest(unittest.TestCase):
+    def test_edge_numbers_use_one_uniform_size(self):
+        """Edge numbers get ONE global size (EDGE_NUMBER_SIZE, floor
+        shrink as last resort). Per-edge size optimization made
+        equal-length edges alternate between 2.5 and 1.75 mm - visually
+        random jumping along a row of edges."""
+        net = run_pass([(0, 0, 60, 60), (0, -60, 60, 0)],
+                       [(0, 1, 0, 1)], edge_len=3.0)
+        sizes = [size for _f, _s, _n, _p, _a, size in net.edge_numbers]
+        self.assertTrue(sizes)
+        for size in sizes:
+            self.assertIn(size,
+                          (unfold.EDGE_NUMBER_SIZE, unfold._MIN_LABEL_SIZE))
+        self.assertIn(unfold.EDGE_NUMBER_SIZE, sizes)
+
+
 class UnifiedRegistryTest(unittest.TestCase):
     def test_tag_is_reserved_before_the_numbers(self):
         # numbers must keep clear of the tag block (the tag wins: it is
@@ -213,13 +229,15 @@ class LeaderLineTest(unittest.TestCase):
 
     def test_inside_number_gets_no_leader(self):
         net = run_pass([(0, 0, 60, 60)], [(0, 0, 0, 1)], edge_len=3.0)
+        inside, outside = [], []
         for fid, _seg, number, pos, angle, size in net.edge_numbers:
-            if net.polys[fid].covers(Polygon(
-                    unfold._label_box(np.asarray(pos), angle,
-                                      number, size))):
-                self.assertEqual(net.leaders, [])
-                return
-        self.fail("expected at least one number inside the facet")
+            box = Polygon(unfold._label_box(np.asarray(pos), angle,
+                                            number, size))
+            (inside if net.polys[fid].covers(box) else outside).append(number)
+        self.assertTrue(inside, "expected at least one number inside the facet")
+        # every recorded leader belongs to an OUTSIDE number (an inside
+        # number never needs one); on this plain world none gets dropped
+        self.assertEqual(len(net.leaders), len(outside))
 
     def test_later_number_on_a_leader_path_drops_the_line(self):
         # regression: a number placed AFTER an outside label knows
