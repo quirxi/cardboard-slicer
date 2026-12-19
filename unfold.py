@@ -1022,16 +1022,34 @@ def _tab_open_coords(tab: Polygon) -> list:
 
 
 def _cut_lines(net: Net) -> list:
-    """Cut polylines of one net with every tab base removed.
+    """Cut polylines of one net with every tab base and every fold
+    edge removed.
 
-    The facet rings contain the attachment edges, but a tab base must
-    NOT be cut (the tab stays attached and folds along it), so each
-    ring is differenced by its tabs' base segments: a ring with tabs
-    on it splits into open pieces, rings without tabs pass through
-    unchanged (closed)."""
+    The facet rings contain the attachment edges AND the interior
+    fold edges, but neither may be cut: a tab stays attached and
+    folds along its base, and two neighbouring facets stay attached
+    and fold along their shared edge. Each ring is therefore
+    differenced by its tabs' base segments and by ALL of the net's
+    fold edges (built once per net). A ring with tabs or folds on it
+    splits into open pieces; a fully free ring (e.g. a lone facet)
+    passes through unchanged (closed).
+
+    Differencing by the fold edges also erases the cut slivers of
+    degenerate hair-thin band facets: both long sides of such a band
+    are fold edges shared with the neighbours, so the band keeps no
+    cuttable outline at all - it simply folds flat onto its
+    neighbour, which is the only physically cuttable treatment at
+    0.01 mm band width anyway."""
     bases: dict[int, list] = {}
     for entry in net.tabs:
         bases.setdefault(entry[0], []).append(LineString(_tab_base(entry[1])))
+    fold_covered = None
+    if net.folds:
+        fold_covered = unary_union(
+            [LineString([p1, p2]).buffer(1e-6)
+             for (p1, p2, _k) in net.folds
+             if float(np.linalg.norm(np.asarray(p2, dtype=float)
+                                     - np.asarray(p1, dtype=float))) > 0.0])
     out = []
     for fid, poly in net.polys.items():
         mine = bases.get(fid)
@@ -1040,6 +1058,8 @@ def _cut_lines(net: Net) -> list:
             if mine:
                 covered = unary_union([b.buffer(1e-6) for b in mine])
                 line = line.difference(covered)
+            if fold_covered is not None:
+                line = line.difference(fold_covered)
             parts = line.geoms if hasattr(line, "geoms") else [line]
             for part in parts:
                 coords = list(part.coords)

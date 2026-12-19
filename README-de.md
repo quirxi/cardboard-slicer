@@ -648,7 +648,7 @@ Farbe zuordnet (LightBurn & Co.), dieselbe Struktur sehen:
 
 | Layer | Inhalt | Typische Operation |
 |---|---|---|
-| `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher | Schneiden, volle Leistung |
+| `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher (Falzkanten und Tab-Basen bleiben ungeschnitten – Falze werden stattdessen geritzt) | Schneiden, volle Leistung |
 | `UNFOLD_TAB` (grau `#888888`) | Klebelaschen (herum schneiden – sie bleiben an ihrer geritzten Falz-Basis hängen) | Schneiden, volle Leistung |
 | `UNFOLD_FOLD_MTN` (rot `#cc0000`) | Bergfalten | Ritzen, geringe Leistung |
 | `UNFOLD_FOLD_VAL` (blau `#0066cc`) | Talfalten | Ritzen, geringe Leistung (oder weglassen und von Hand knicken) |

@@ -617,7 +617,7 @@ color (LightBurn & co.) see the same structure:
 
 | Layer | Content | Typical operation |
 |---|---|---|
-| `UNFOLD_CUT` (black) | net outlines and holes | Cut, full power |
+| `UNFOLD_CUT` (black) | net outlines and holes (fold edges and tab bases stay uncut - folds are scored instead) | Cut, full power |
 | `UNFOLD_TAB` (grey `#888888`) | glue tabs (cut around them - they stay attached at their scored fold base) | Cut, full power |
 | `UNFOLD_FOLD_MTN` (red `#cc0000`) | mountain folds | Score, low power |
 | `UNFOLD_FOLD_VAL` (blue `#0066cc`) | valley folds | Score, low power (or skip and crease by hand) |
