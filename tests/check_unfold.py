@@ -57,6 +57,7 @@ Exit code 0 = pass, 1 = fail.
 import argparse
 import subprocess
 import sys
+import re
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -66,7 +67,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import shapely.affinity
+import shapely.geometry
 import shapely.strtree
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 import slicer
 import unfold
@@ -371,26 +375,55 @@ def verify(mesh, args, out_dir: Path) -> float:
     # works there). A tab must never overlap its own facet.
     tab_per_cut: Counter = Counter()
     numbers_per_cut: dict = {}
+    # pairs whose number is engraved ON their tab (then only the bare
+    # partner edge carries an edge number)
+    tab_numbered: set = set()
     for net in nets:
-        for fid, tab, seg, number in net.tabs:
+        for entry in net.tabs:
+            fid, tab, number = entry[0], entry[1], entry[3]
             if tab.is_empty or tab.area <= 0 or not tab.is_valid:
                 fail(f"net tab for edge {number}: invalid polygon")
             if tab.intersection(net.polys[fid]).area > 1e-6:
                 fail(f"net tab for edge {number} overlaps its own facet")
             tab_per_cut[number] += 1
+            if len(entry) > 5 and entry[5] is not None:
+                tab_numbered.add(number)
+                # the digits must sit fully inside the tab body with a
+                # kerf-safe margin so the cut around the tab cannot
+                # sever them
+                (tpos, tangle, tsize) = entry[5]
+                box = unfold.Polygon(unfold._label_box(
+                    np.asarray(tpos), tangle, number, tsize))
+                if not tab.buffer(-0.25).contains(box):
+                    fail(f"tab number for edge {number} is not safely "
+                         f"inside its tab - the laser cut around the "
+                         f"tab would sever the digits")
         for _fid, _seg, number, _pos, _angle, _tsize in net.edge_numbers:
             numbers_per_cut.setdefault(number, []).append(net)
     no_tab = 0
     partial_numbered = 0
     for k, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         sides = numbers_per_cut.get(k, [])
-        if len(sides) > 2:
-            fail(f"cut edge {k} has {len(sides)} numbered sides (max 2)")
-        if len(sides) < 2:
-            # legitimate on tiny dense nets: the annotator omitted the
-            # number instead of printing an illegible overlap (the
-            # glue pair stays complete in the assembly guide)
-            partial_numbered += 1
+        if k in tab_numbered:
+            # the tab carries the number; the tab side must have NO
+            # edge number of its own (that would recreate the old
+            # ambiguity), the bare partner edge must have exactly one
+            if len(sides) > 1:
+                fail(f"cut edge {k} is numbered on its tab AND at the "
+                     f"tab side - the on-tab number replaces the tab "
+                     f"side's edge number")
+            if len(sides) == 0:
+                # partner number omitted on tiny dense nets
+                partial_numbered += 1
+        else:
+            if len(sides) > 2:
+                fail(f"cut edge {k} has {len(sides)} numbered sides "
+                     f"(max 2)")
+            if len(sides) < 2:
+                # legitimate on tiny dense nets: the annotator omitted
+                # the number instead of printing an illegible overlap
+                # (the glue pair stays complete in the assembly guide)
+                partial_numbered += 1
         if tab_per_cut.get(k, 0) > 1:
             fail(f"cut edge {k} carries {tab_per_cut[k]} tabs (max 1)")
         if tab_per_cut.get(k, 0) == 0:
@@ -403,10 +436,11 @@ def verify(mesh, args, out_dir: Path) -> float:
             print("Fold kinds: all mountain (convex model) - ok")
     n_tabs = sum(len(net.tabs) for net in nets)
     print(f"Tabs: {n_tabs} tab(s) on {len(cuts)} cut edge(s) "
-          f"({no_tab} without - short or no room), "
+          f"({no_tab} without - short or no room, "
+          f"{len(tab_numbered)} numbered on the tab), "
           + (f"{partial_numbered} edge(s) with a missing number "
              f"(omitted - see NOTE below)" if partial_numbered
-             else "every cut edge numbered on both sides"))
+             else "every cut edge numbered"))
 
     # --- 5b-2. tab clearance: a tab must never overlap another tab or
     # a foreign facet of its own net beyond floating-point noise - the
@@ -416,7 +450,7 @@ def verify(mesh, args, out_dir: Path) -> float:
     tab_facet = 0
     worst_tab = 0.0
     for net in nets:
-        tabs = [tab for _f, tab, _s, _n in net.tabs]
+        tabs = [t[1] for t in net.tabs]
         for i in range(len(tabs)):
             bi = tabs[i].bounds
             for j in range(i + 1, len(tabs)):
@@ -459,7 +493,7 @@ def verify(mesh, args, out_dir: Path) -> float:
     worst_clear = float("inf")
     for net in nets:
         tab_data = []
-        for fid, tab, seg, _number in net.tabs:
+        for fid, tab, seg, _number, *_rest in net.tabs:
             if tab.is_empty or not tab.is_valid:
                 continue
             band = unfold.LineString(seg).buffer(
@@ -520,7 +554,7 @@ def verify(mesh, args, out_dir: Path) -> float:
     inward = 0
     for net in nets:
         foot, filled, _pf, _pff = unfold._net_footprint(net)
-        for _fid, tab, seg, _number in net.tabs:
+        for _fid, tab, seg, _number, *_rest in net.tabs:
             if tab.is_empty or not tab.is_valid:
                 continue
             if unfold._tab_inward(tab, seg,
@@ -541,6 +575,91 @@ def verify(mesh, args, out_dir: Path) -> float:
         print(f"Tabless pairs: {tabless} of {n_pairs} glue pair(s) "
               f"(short edges, split-capped or both sides blocked) - "
               f"glued edge-to-edge, see the assembly guide")
+
+    # --- 5b-5. attached tabs: the exported sheets must NOT cut along a
+    # tab base (the laser would detach the tab) and must score the base
+    # as a fold line instead. Parse the real CLI sheets: for every tab
+    # ring the base edge must be free of the cut layer and covered by
+    # the mountain/valley layers.
+    svg_paths = sorted(p for p in out_dir.glob("unfold-*.svg")
+                       if p.name != "unfold-guide.svg")
+    covered_bases = 0
+    unscored_bases = 0
+    n_svg_tabs = 0
+    svg_tab_numbers = 0
+    n_on_tab = sum(1 for net in nets for entry in net.tabs
+                   if len(entry) > 5 and entry[5] is not None)
+    for svg_path in svg_paths:
+        text = svg_path.read_text(encoding="utf-8")
+
+        def polylines(group: str) -> list:
+            # empty groups are omitted from the SVG entirely; lines
+            # (folds, leader lines) and polylines (cuts, tabs) both count
+            found = re.findall(r'<g id="%s"[^>]*>(.*?)</g>' % group,
+                               text, re.S)
+            if not found:
+                return []
+            lines = []
+            for m in re.finditer(
+                    r'<line x1="([\d.]+)" y1="([\d.]+)" '
+                    r'x2="([\d.]+)" y2="([\d.]+)"', found[0]):
+                lines.append(LineString([(float(m.group(1)),
+                                          float(m.group(2))),
+                                         (float(m.group(3)),
+                                          float(m.group(4)))]))
+            for pts in re.findall(r'<polyline points="([^"]+)"',
+                                  found[0]):
+                lines.append(LineString([tuple(map(float, q.split(",")))
+                                         for q in pts.split()]))
+            return lines
+
+        cut_union = unary_union(polylines("UNFOLD_CUT"))
+        scored = unary_union(polylines("UNFOLD_FOLD_MTN")
+                             + polylines("UNFOLD_FOLD_VAL"))
+        tab_rings = [Polygon(list(r.coords))
+                     for r in polylines("UNFOLD_TAB")]
+        text_group = re.findall(r'<g id="UNFOLD_TEXT"[^>]*>(.*?)</g>',
+                                text, re.S)
+        digit_texts = []
+        if text_group:
+            for m in re.finditer(
+                    r'<text x="([\d.]+)" y="([\d.]+)"[^>]*>'
+                    r'(\d+)</text>', text_group[0]):
+                digit_texts.append((float(m.group(1)), float(m.group(2)),
+                                    m.group(3)))
+        for ring_line in polylines("UNFOLD_TAB"):
+            n_svg_tabs += 1
+            coords = list(ring_line.coords)
+            # the tab ring is open (base removed), so the base is the
+            # segment between the two endpoints of the open polyline
+            base = LineString([coords[0], coords[-1]])
+            if cut_union.intersection(base).length \
+                    > 0.98 * base.length:
+                covered_bases += 1
+            if scored.intersection(base).length \
+                    < 0.5 * base.length:
+                unscored_bases += 1
+        # every on-tab number must be readable ON its tab in the sheet.
+        # Numbers of NEIGHBOURING nets may also land inside a tab ring
+        # after nesting (labels are placed before the layout), so only
+        # the lower bound is checked here; the exact engine-side
+        # geometry is audited in-process further below.
+        for tx, ty, _digits in digit_texts:
+            p = shapely.geometry.Point(tx, ty)
+            if any(r.contains(p) for r in tab_rings):
+                svg_tab_numbers += 1
+    if covered_bases or unscored_bases:
+        fail(f"{covered_bases} cut tab base(s) and {unscored_bases} "
+             f"unscored tab base(s) over {n_svg_tabs} tab(s) - a tab "
+             f"base must stay uncut (the tab stays attached) and be "
+             f"scored as a mountain/valley fold line")
+    if svg_tab_numbers < n_on_tab:
+        fail(f"only {svg_tab_numbers} number(s) sit inside tab outlines "
+             f"on the sheets but {n_on_tab} tab(s) carry their pair "
+             f"number in the engine - the on-tab engraving must be "
+             f"visible")
+    print(f"Attached tabs: {n_svg_tabs} tab base(s) uncut and scored, "
+          f"{n_on_tab} number(s) engraved on tabs")
 
     # --- 5c. label legibility: the unified annotator places tag and
     # numbers against ONE collision registry, so overlapping number

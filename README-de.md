@@ -541,8 +541,13 @@ Mit `--unfold` wird ein Low-Poly-Mesh in ein faltbares 2D-Netz verwandelt
 (Papercraft-/Pepakura-Stil): koplanare Nachbarn werden zu größeren Facetten
 verschmolzen, die Facetten mit einem minimalen Satz Schnitte in die Ebene
 gefaltet, Falzlinien als **Berg** oder **Tal** markiert, Klebetabs und
-passende Kantennummern ergänzt (dieselbe Nummer markiert beide Seiten jeder
-Klebekante) und die Netze auf die Bögen genestet. Jede Nummer wird in der
+passende Kantennummern ergänzt, und die Netze auf die Bögen genestet.
+Die Tabs bleiben an ihrer Facette: Der Bogen wird um jeden Tab herum
+geschnitten, und die Tab-Basis wird als rot/blau Falzlinie geritzt statt
+durchtrennt. Hat ein Klebepaar einen Tab, wird die Paar-Nummer direkt
+auf den Tab graviert (Pepakura-Stil) und nur die Partner-Kante trägt
+die Nummer; tablose Paare markieren beide Kanten mit derselben Nummer.
+Jede Nummer wird in der
 eigenen Facette nahe ihrer Kante und parallel zu ihr graviert; die Schrift
 verkleinert sich stufenweise, wenn eine Facette zu klein ist, sodass
 Nummern nie eine Schnitt- oder Falzlinie kreuzen. Bei schmalen Facetten
@@ -611,7 +616,10 @@ Karton). Nummern ohne Platz im Inneren wandern nach außerhalb ihrer
 Facette und bekommen einen dünnen gravierten Hinweis-Strich zurück zu
 ihrer Kante (`--unfold-no-leader-lines` unterdrückt die Striche); eine
 Nummer ohne freien Platz überhaupt bleibt ganz weg vom Bogen – ihr
-Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung.
+Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung. Nummern von
+Klebepaaren mit Tab werden mit Kerf-sicherem Rand direkt auf den Tab
+graviert; sie weichen nur zur Partner-Kante aus, wenn der Tab zu klein
+für den Text ist.
 
 ![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
 
@@ -620,10 +628,11 @@ Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung.
 
 Neben den Bögen schreibt der Unfold-Modus immer `unfold-guide.svg` –
 eine druckbare Zusammenbau-Anleitung in A4-Breite mit einer Miniatur
-jedes Netzes und der Liste der Klebekanten-Paare. Dieselbe Kantennummer
-markiert beide Seiten einer Klebekante (Pepakura-Konvention): Steht dort
-`7 · NET 02 ↔ NET 05`, gehören die beiden mit 7 nummerierten Kanten auf
-den Netzen von NET 02 und NET 05 zusammen und werden verklebt. Die
+jedes Netzes und der Liste der Klebekanten-Paare. Die Nummer auf einem
+Tab klebt auf die Kante mit derselben Nummer (tablose Paare: dieselbe
+Nummer markiert beide Kanten): Steht dort
+`7 · NET 02 ↔ NET 05`, gehört Tab 7 auf einem der beiden Netze auf die
+mit 7 nummerierte Kante auf dem jeweils anderen Netz. Die
 Seitenhöhe wächst mit der Anzahl der Netze und Paare, damit ein Browser
 oder Inkscape bei Bedarf mehrere Seiten im Maßstab 100 % druckt.
 
@@ -637,7 +646,7 @@ Farbe zuordnet (LightBurn & Co.), dieselbe Struktur sehen:
 | Layer | Inhalt | Typische Operation |
 |---|---|---|
 | `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher | Schneiden, volle Leistung |
-| `UNFOLD_TAB` (grau `#888888`) | Klebelaschen (werden auch geschnitten!) | Schneiden, volle Leistung |
+| `UNFOLD_TAB` (grau `#888888`) | Klebelaschen (herum schneiden – sie bleiben an ihrer geritzten Falz-Basis hängen) | Schneiden, volle Leistung |
 | `UNFOLD_FOLD_MTN` (rot `#cc0000`) | Bergfalten | Ritzen, geringe Leistung |
 | `UNFOLD_FOLD_VAL` (blau `#0066cc`) | Talfalten | Ritzen, geringe Leistung (oder weglassen und von Hand knicken) |
 | `UNFOLD_TEXT` (grau `#555555`) | Kantennummern, Netznamen, Orientierungsmerkmale | Gravur, geringe Leistung |
@@ -647,7 +656,9 @@ Ritzen / Gravur): `UNFOLD_CUT` + `UNFOLD_TAB` und `UNFOLD_FOLD_MTN` +
 `UNFOLD_FOLD_VAL` bekommen jeweils dieselbe Operation zugewiesen. Laschen und
 Falzlinien sind trotzdem eigene Layer, damit du sie bei Bedarf anders behandeln
 kannst (z. B. Talfalten nicht ritzen und nur von Hand knicken, oder einen Layer
-abschalten, um ein Teststück zu schneiden). Im SVG sind die Gruppen echte Layer
+abschalten, um ein Teststück zu schneiden). Jede Tab-Basis liegt auf dem
+Berg-/Tal-Falz-Layer, sodass die Tabs angebunden herauskommen und sich dort
+falten. Im SVG sind die Gruppen echte Layer
 (in Inkscape ein-/ausblendbar), im DXF sind es DXF-Layer. Nummern und Marken
 teilen sich ein Grau, damit Farb-basierte Software genau einen Gravur-Layer für
 allen Text erhält.
