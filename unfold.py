@@ -2183,7 +2183,11 @@ def _svg_line(p1, p2, dx: float, dy: float, sheet_h: float,
 _STYLES = {
     "cut":     dict(stroke="black", width=0.1, dash=None),
     "tab":     dict(stroke="#888888", width=0.1, dash=None),
-    "mountain": dict(stroke="#cc0000", width=0.1, dash="6,1.2,1,1.2"),
+    "mountain": dict(stroke="#cc0000", width=0.1, dash="3,1.2,1,1.2"),
+    # the mountain dash is capped at 3 mm: short fold edges (tab bases,
+    # small facets) are everywhere, and a 6 mm dash covered >= 83% of
+    # every edge <= 7.2 mm - those lines read as near-solid, i.e. as
+    # CUT lines, breaking the dashed-scores / solid-cuts convention
     "valley":  dict(stroke="#0066cc", width=0.1, dash="2,1.2"),
     "number":  dict(fill="#555555", size=2.5),
     # same grey as the numbers: both render on the UNFOLD_TEXT layer, so
@@ -2426,17 +2430,24 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     """Write one sheet as DXF with unfold layers (y-up, mm).
 
     Layers: UNFOLD_CUT (black), UNFOLD_TAB (grey), UNFOLD_FOLD_MTN
-    (red dash-dot equivalent: linetype DASHDOT), UNFOLD_FOLD_VAL (blue,
-    DASHED) and UNFOLD_TEXT for the glue edge numbers, the leader
-    lines, the net names and the orientation marks."""
+    (red short dash-dot: a custom linetype matching the SVG dash
+    pattern, since the built-in DASHDOT has a fixed inch-scale
+    pattern), UNFOLD_FOLD_VAL (blue, DASHED) and UNFOLD_TEXT for the
+    glue edge numbers, the leader lines, the net names and the
+    orientation marks."""
     ezdxf = slicer._import_ezdxf()
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
     doc.layers.add("UNFOLD_CUT", color=slicer.hex_to_aci("#000000"))
     doc.layers.add("UNFOLD_TAB", color=slicer.hex_to_aci("#888888"))
+    # same 3/1.2/1/1.2 mm rhythm as the SVG mountain style; the built-in
+    # DASHDOT template is inch-scaled and would not match it
+    doc.linetypes.add(
+        "UNFOLD_MTN_DASHDOT", pattern=[3.0, -1.2, 0.0, -1.2],
+        description="dash 3, gap 1.2, dot 1, gap 1.2 (mm)")
     doc.layers.add("UNFOLD_FOLD_MTN", color=slicer.hex_to_aci("#cc0000"),
-                   linetype="DASHDOT")
+                   linetype="UNFOLD_MTN_DASHDOT")
     doc.layers.add("UNFOLD_FOLD_VAL", color=slicer.hex_to_aci("#0066cc"),
                    linetype="DASHED")
     doc.layers.add("UNFOLD_TEXT", color=slicer.hex_to_aci("#555555"))
