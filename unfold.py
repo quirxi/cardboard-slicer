@@ -1042,11 +1042,19 @@ def _cut_lines(net: Net) -> list:
 
     Differencing by the fold edges also erases the cut slivers of
     degenerate hair-thin band facets whose whole outline consists of
-    fold edges. Slivers whose cut-pair side is NOT a fold edge are
-    handled by the sliver rule below: their surviving cut edge used
-    to render as a spurious black line running parallel to the fold
-    marks (the user-visible "black line at some tab bases but not at
-    others")."""
+    fold edges.
+
+    Hair-thin slivers narrower than _SLIVER_WIDTH_MM get a second,
+    LOCALISED rule: only the parts of their outline that HUG the rest
+    of the net - fold edges, tab bases and the rings of regular
+    neighbour facets - are dropped from the cut layer. A hair slit
+    running parallel to a score mark or a neighbour edge is
+    uncuttable and used to render as a spurious black line next to
+    the fold marks. Everything ELSE of a sliver's outline is genuine
+    net silhouette - e.g. the rim of a hole that degenerated into a
+    hair-thin annulus band - and STAYS cut, so the sheet's outline
+    remains closed (dropping it used to erase whole hole/silhouette
+    boundaries from the cut layer)."""
     bases: dict[int, list] = {}
     for entry in net.tabs:
         bases.setdefault(entry[0], []).append(LineString(_tab_base(entry[1])))
@@ -1058,18 +1066,43 @@ def _cut_lines(net: Net) -> list:
              if float(np.linalg.norm(np.asarray(p2, dtype=float)
                                      - np.asarray(p1, dtype=float))) > 0.0])
     # degenerate hair-thin facets (mean ring width below
-    # _SLIVER_WIDTH_MM): far narrower than any laser kerf, so their
-    # outline cannot be cut as a piece anyway. Remove it entirely:
-    # the sliver stays attached and simply folds flat onto its
-    # neighbour(s) instead of leaving an uncuttable 0.01 mm slit (or
-    # a spurious black line along folds and tab bases) on the sheet.
-    sliver_rings = [ring
-                    for poly in net.polys.values()
-                    if poly.length > 0.0
-                    and 2.0 * poly.area / poly.length < _SLIVER_WIDTH_MM
-                    for ring in [poly.exterior, *poly.interiors]]
-    sliver_covered = (unary_union([r.buffer(1e-6) for r in sliver_rings])
-                      if sliver_rings else None)
+    # _SLIVER_WIDTH_MM): far narrower than any laser kerf. Only their
+    # outline parts HUGGING the rest of the net (fold edges, tab
+    # bases, regular neighbour rings) are removed - those hair slits
+    # are uncuttable and would render as spurious black lines next to
+    # the score marks. A sliver's FREE outline (its share of the net
+    # silhouette, e.g. a degenerated hole rim) stays cut so the
+    # outline remains closed.
+    sliver_ids = [fid for fid, poly in net.polys.items()
+                  if poly.length > 0.0
+                  and 2.0 * poly.area / poly.length < _SLIVER_WIDTH_MM]
+    sliver_covered = None
+    if sliver_ids:
+        anchor_lines = [LineString([p1, p2])
+                        for (p1, p2, _k) in net.folds
+                        if float(np.linalg.norm(
+                            np.asarray(p2, dtype=float)
+                            - np.asarray(p1, dtype=float))) > 0.0]
+        anchor_lines.extend(base for bs in bases.values() for base in bs)
+        for fid, poly in net.polys.items():
+            if fid in sliver_ids:
+                continue
+            anchor_lines.extend(LineString(ring) for ring in
+                                [poly.exterior, *poly.interiors])
+        if anchor_lines:
+            near_zone = unary_union(
+                [line.buffer(1e-6) for line in anchor_lines]).buffer(
+                _SLIVER_WIDTH_MM)
+            hug = []
+            for fid in sliver_ids:
+                poly = net.polys[fid]
+                for ring in [poly.exterior, *poly.interiors]:
+                    near = LineString(ring).intersection(near_zone)
+                    parts = near.geoms if hasattr(near, "geoms") else [near]
+                    hug.extend(p for p in parts if p.length > 0.0)
+            if hug:
+                sliver_covered = unary_union(
+                    [p.buffer(1e-6) for p in hug])
     out = []
     for fid, poly in net.polys.items():
         mine = bases.get(fid)
@@ -1111,6 +1144,13 @@ TAB_NUMBER_MIN_SIZE = 1.0
 # bevels already ate most of a shrunk base
 TAB_NUMBER_MARGIN = 0.4
 
+# extra-tight inner margin for the FINAL on-tab pass (mm): for small
+# skewed tabs even TAB_NUMBER_MARGIN leaves no room for the 1.0 mm
+# floor font. The label box is deliberately generous (a 3-digit box
+# is ~30 percent wider than the glyphs), so 0.25 mm still keeps the
+# actual digits well clear of the tab's cut path
+TAB_NUMBER_TIGHT_MARGIN = 0.25
+
 
 def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
                          size: float) -> tuple | None:
@@ -1124,13 +1164,15 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
     tab with a kerf-safe margin from the tab outline (digits must not
     be severed by the cut around the tab).
 
-    Three passes, first fit wins: parallel to the base with the full
+    Five passes, first fit wins: parallel to the base with the full
     label box (the sheet-wide convention), then with the tighter
     on-tab box, then rotated 90 deg (digits stacked across the tab),
-    and finally the tight box again with the reduced TAB_NUMBER_MARGIN
+    then the tight box again with the reduced TAB_NUMBER_MARGIN
     inner clearance for tabs whose 45 degree bevels ate the shrunk
-    base. On-tab digits may shrink to the 1.0 mm TAB_NUMBER_MIN_SIZE
-    floor (edge labels keep 1.5 mm).
+    base, and finally the extra-tight TAB_NUMBER_TIGHT_MARGIN region
+    with a finer candidate grid for small skewed tabs. On-tab digits
+    may shrink to the 1.0 mm TAB_NUMBER_MIN_SIZE floor (edge labels
+    keep 1.5 mm).
 
     Returns (position, angle, used_size) or None when even the
     smallest font has no room (very small tabs) - the caller then
@@ -1167,16 +1209,26 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
         max(size * s, TAB_NUMBER_MIN_SIZE) / size
         for s in (1.0, 0.7, 0.5, 0.4)))
 
-    def fits(angle: float, pad: float, region: Polygon) -> tuple | None:
+    def fits(angle: float, pad: float, region: Polygon,
+             fine: bool = False) -> tuple | None:
         for shrink in shrinks:
             s = size * shrink
             # each row also slides along the base direction (long
             # tabs leave room off-centre); the grid stays fine enough
-            # for the tight vertical fallback on small tabs
-            step = 0.5 * s
-            n_steps = min(6, max(3, int(length / step)))
-            candidates = list(rows)
-            for row in rows:
+            # for the tight vertical fallback on small tabs. The last
+            # pass walks a denser grid: on a small skewed tab the
+            # feasible box region is a few tenths of a mm wide and a
+            # coarse grid steps over it.
+            step = (0.25 if fine else 0.5) * s
+            n_steps = min(12 if fine else 6,
+                          max(3, int(length / step)))
+            grid_rows = (rows if not fine else
+                         [base_mid + n_dir * frac * depth
+                          for frac in np.arange(0.1, 0.95, 0.1)]
+                         + [np.asarray(inner.centroid.coords[0],
+                                       dtype=float)])
+            candidates = list(grid_rows)
+            for row in grid_rows:
                 for k in range(1, n_steps + 1):
                     candidates.extend([row + d * k * step,
                                        row - d * k * step])
@@ -1186,12 +1238,14 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
                     return tuple(pos), angle, s
         return None
 
-    for angle, pad, region in ((_label_angle(seg), 0.5, inner),
-                               (_label_angle(seg), TAB_NUMBER_PAD, inner),
-                               (_label_angle(seg) + 90.0,
-                                TAB_NUMBER_PAD, inner),
-                               (_label_angle(seg), TAB_NUMBER_PAD, tight)):
-        result = fits(angle, pad, region)
+    tightest = tab.buffer(-TAB_NUMBER_TIGHT_MARGIN)
+    for angle, pad, region, fine in (
+            (_label_angle(seg), 0.5, inner, False),
+            (_label_angle(seg), TAB_NUMBER_PAD, inner, False),
+            (_label_angle(seg) + 90.0, TAB_NUMBER_PAD, inner, False),
+            (_label_angle(seg), TAB_NUMBER_PAD, tight, False),
+            (_label_angle(seg), TAB_NUMBER_PAD, tightest, True)):
+        result = fits(angle, pad, region, fine)
         if result is not None:
             return result
     return None
@@ -1633,9 +1687,6 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         """Hashable key of a 2D segment (coordinates rounded to 1 nm)."""
         return tuple(np.round(np.asarray(seg, dtype=float).ravel(), 6))
 
-    # per-net label boxes of the on-tab numbers, seeded into the shared
-    # collision registry so no other annotation lands on them
-    tab_boxes: dict[int, list] = {}
     # per-net registry of the placed tabs (polygon + bounds) for the
     # tab collision ladder below
     tab_taken: dict[int, list] = {}
@@ -1706,9 +1757,6 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 if tab_num is not None:
                     tpos, tangle, tsize = tab_num
                     on_tab.add((id(net), fid, number, seg_key(segs[fid])))
-                    tab_boxes.setdefault(id(net), []).append(
-                        _label_box(np.asarray(tpos), tangle,
-                                   number, tsize, TAB_NUMBER_PAD))
                 net.tabs.append((fid, tab, segs[fid], number, kind,
                                  tab_num))
                 taken.append((tab, tab.bounds))
@@ -1731,9 +1779,14 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
         placed: list = []
         leaders_todo: list = []
-        # numbers engraved on tabs reserve their boxes first: neither
-        # the tag nor any edge number may land on them
-        placed.extend(tab_boxes.get(net_id, []))
+        # on-tab numbers need NO box in the collision registry: they sit
+        # >= TAB_NUMBER_TIGHT_MARGIN inside their tab, and every edge
+        # number is kept >= _LABEL_TAB_CLEARANCE away from the tab
+        # outline by the hard tab blocker below - so digits and edge
+        # numbers can never touch. Reserving the boxes anyway pushed
+        # every neighbour label 1.5-2.0 mm away from each numbered tab
+        # (the label-vs-label gap) and cost dozens of avoidable
+        # omissions in dense sliver clusters.
         if net_labels_mode != "none" or orient_marks_mode != "none":
             _place_net_tag(net, net_labels_mode, orient_marks_mode, placed)
         # avoidance geometry for the outside-facet fallback: fold lines
