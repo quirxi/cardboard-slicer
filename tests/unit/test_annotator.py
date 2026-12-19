@@ -38,15 +38,17 @@ def build_net(boxes: list[tuple[float, float, float, float]]) -> unfold.Net:
     return net
 
 
-def run_pass(boxes, cuts, **kw) -> unfold.Net:
+def run_pass(boxes, cuts, edge_len: float = 10.0, **kw) -> unfold.Net:
     """Run add_tabs_and_numbers on a fresh world; return the net.
 
-    cuts are (ida, idb, vi, vj) with vertices [[0, 0, 0], [10, 0, 0]]:
-    vi/vj = 0/1 gives a straight 10 mm edge at y = 0 in the net frame.
+    cuts are (ida, idb, vi, vj) with vertices [[0, 0, 0], [L, 0, 0]]:
+    vi/vj = 0/1 gives a straight L mm edge at y = 0 in the net frame.
+    edge_len defaults to 10 mm (a tab fits); pass < TAB_MIN_EDGE to
+    get a tabless pair (pure edge-number fallback).
     """
     facet_list = [_FakeFacet(i) for i in range(len(boxes))]
     nets = [build_net(boxes)]
-    vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+    vertices = np.array([[0.0, 0.0, 0.0], [float(edge_len), 0.0, 0.0]])
     unfold.add_tabs_and_numbers(nets, facet_list, cuts, vertices, **kw)
     return nets[0]
 
@@ -63,7 +65,10 @@ class UnifiedRegistryTest(unittest.TestCase):
     def test_tag_is_reserved_before_the_numbers(self):
         # numbers must keep clear of the tag block (the tag wins: it is
         # one big block, the numbers are small and movable)
-        net = run_pass([(0, 0, 60, 60)], [(0, 0, 0, 1)])
+        # two facets: the cut pair then has a real partner edge on
+        # the second facet (a single-facet self cut would put the
+        # number on its tab and leave no edge number at all)
+        net = run_pass([(0, 0, 60, 60), (0, -60, 60, 0)], [(0, 1, 0, 1)])
         self.assertIsNotNone(net.tag)
         tx, ty, size, name_text, _side, _ni, _mi = net.tag
         total_w, half_h, *_ = unfold._tag_metrics(name_text, "OUTSIDE",
@@ -91,11 +96,16 @@ class UnifiedRegistryTest(unittest.TestCase):
         net = run_pass([(0, 0, 30, 30)], [(0, 0, 0, 1)] * 6)
         # 6 identical cut pairs want 12 labels around one 10 mm edge:
         # not every label finds a clear spot, so some are omitted -
-        # but every PLACED label pair must stay clear
+        # but every PLACED label pair must stay clear. Pairs whose
+        # number travels on their tab skip BOTH same-edge candidates
+        # (degenerate self cut: both sides are the same edge)
         n_placed = len(net.edge_numbers)
+        n_tabbed = sum(1 for t in net.tabs
+                       if len(t) > 5 and t[5] is not None)
         self.assertLess(n_placed, 12)
         self.assertGreater(n_placed, 0)
-        self.assertEqual(net.omitted_numbers, 12 - n_placed)
+        self.assertEqual(net.omitted_numbers,
+                         12 - n_placed - 2 * n_tabbed)
         boxes = [unfold._label_box(np.asarray(pos, dtype=float), angle,
                                    number, size)
                  for _fid, _seg, number, pos, angle, size
@@ -116,7 +126,7 @@ class FontFloorTest(unittest.TestCase):
             self.assertGreaterEqual(s, unfold._MIN_LABEL_SIZE)
 
 
-def run_pass_with_near_blocker(boxes, cuts):
+def run_pass_with_near_blocker(boxes, cuts, edge_len: float = 10.0):
     """Run the annotator with a reserved box just below the edge.
 
     The blocker hugs the edge from below (y in [-0.45, -0.05]) across
@@ -129,7 +139,7 @@ def run_pass_with_near_blocker(boxes, cuts):
                         [100.0, -0.05], [-100.0, -0.05]])
     facet_list = [_FakeFacet(i) for i in range(len(boxes))]
     nets = [build_net(boxes)]
-    vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+    vertices = np.array([[0.0, 0.0, 0.0], [float(edge_len), 0.0, 0.0]])
     real_place = unfold._place_label
 
     def place_with_blocker(poly, seg, number, size, placed, avoid=None):
@@ -149,7 +159,10 @@ class LeaderLineTest(unittest.TestCase):
         # sliver facet: the number cannot fit inside, so it moves
         # outside and (default) gets a leader line pointing at the
         # point of its own edge nearest the digits
-        net = run_pass_with_near_blocker([(0, 0, 50, 0.4)], [(0, 0, 0, 1)])
+        # 3 mm edge: below TAB_MIN_EDGE, so the pair stays tabless
+        # and the number must fall back outside its sliver facet
+        net = run_pass_with_near_blocker([(0, 0, 50, 0.4)], [(0, 0, 0, 1)],
+                                         edge_len=3.0)
         self.assertTrue(net.edge_numbers)
         self.assertTrue(net.leaders)
         (_fx, _fy), (_mx, my) = net.leaders[0]
@@ -158,7 +171,7 @@ class LeaderLineTest(unittest.TestCase):
 
     def test_no_leader_lines_when_switched_off(self):
         net = run_pass([(0, 0, 50, 0.4)], [(0, 0, 0, 1)],
-                       leader_lines=False)
+                       edge_len=3.0, leader_lines=False)
         self.assertTrue(net.edge_numbers)
         self.assertEqual(net.leaders, [])
 
@@ -186,7 +199,7 @@ class LeaderLineTest(unittest.TestCase):
 
     def test_recorded_leaders_start_outside_all_digits(self):
         net = run_pass_with_near_blocker([(0, 0, 50, 0.4)],
-                                         [(0, 0, 0, 1)] * 2)
+                                         [(0, 0, 0, 1)] * 2, edge_len=3.0)
         self.assertTrue(net.leaders)
         boxes = [Polygon(unfold._label_box(np.asarray(pos, dtype=float),
                                            angle, number, size))
@@ -198,7 +211,7 @@ class LeaderLineTest(unittest.TestCase):
                                  "leader starts inside the digits")
 
     def test_inside_number_gets_no_leader(self):
-        net = run_pass([(0, 0, 60, 60)], [(0, 0, 0, 1)])
+        net = run_pass([(0, 0, 60, 60)], [(0, 0, 0, 1)], edge_len=3.0)
         for fid, _seg, number, pos, angle, size in net.edge_numbers:
             if net.polys[fid].covers(Polygon(
                     unfold._label_box(np.asarray(pos), angle,
@@ -213,7 +226,7 @@ class LeaderLineTest(unittest.TestCase):
         # line must be skipped instead of running through the digits
         nets = [build_net([(0, 0, 50, 0.4)])]
         facet_list = [_FakeFacet(0)]
-        vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+        vertices = np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
         real_place = unfold._place_label
 
         def forced_place(_poly, seg, number, _size, _placed, avoid=None):
@@ -248,7 +261,7 @@ class OmissionTest(unittest.TestCase):
         # blocker is injected through the monkeypatched placer)
         huge = np.array([[-1000.0, -1000.0], [1000.0, -1000.0],
                          [1000.0, 1000.0], [-1000.0, 1000.0]])
-        vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+        vertices = np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
         real_place = unfold._place_label
 
         def place_with_blocker(poly, seg, number, size, placed, avoid=None):

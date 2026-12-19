@@ -393,7 +393,8 @@ def verify(mesh, args, out_dir: Path) -> float:
                 # sever them
                 (tpos, tangle, tsize) = entry[5]
                 box = unfold.Polygon(unfold._label_box(
-                    np.asarray(tpos), tangle, number, tsize))
+                    np.asarray(tpos), tangle, number, tsize,
+                    unfold.TAB_NUMBER_PAD))
                 if not tab.buffer(-0.25).contains(box):
                     fail(f"tab number for edge {number} is not safely "
                          f"inside its tab - the laser cut around the "

@@ -1048,6 +1048,12 @@ def _cut_lines(net: Net) -> list:
     return out
 
 
+# box padding around on-tab digits (mm): the 0.5 mm tab margin alone
+# already keeps the kerf away from the glyphs and a tab holds only
+# ONE label, so neighbour spacing padding would waste tab room
+TAB_NUMBER_PAD = 0.1
+
+
 def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
                          size: float) -> tuple | None:
     """Fit a glue pair number INSIDE its tab trapezoid.
@@ -1058,12 +1064,17 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
     next to a neighbouring edge can no longer be mistaken for the
     tab's own. Hard constraints: the label box stays fully inside the
     tab with a kerf-safe margin from the tab outline (digits must not
-    be severed by the cut around the tab) and parallel to the base
-    edge like every edge number.
+    be severed by the cut around the tab).
+
+    Three passes, first fit wins: parallel to the base with the full
+    label box (the sheet-wide convention), then with the tighter
+    on-tab box, then rotated 90 deg (digits stacked across the tab) -
+    small tabs are deeper than wide, so the vertical fallback rescues
+    numbers that can never fit horizontally at the 1.5 mm font floor.
 
     Returns (position, angle, used_size) or None when even the
-    smallest font has no room (small tabs) - the caller then falls
-    back to the classic edge number next to the base."""
+    smallest font has no room (very small tabs) - the caller then
+    falls back to the classic edge number next to the base."""
     margin = 0.5  # mm: kerf + a breath of clearance around the digits
     inner = tab.buffer(-margin)
     if inner.is_empty or inner.area <= 0:
@@ -1072,22 +1083,53 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
     p2 = np.asarray(seg[1], dtype=float)
     length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
     d = (p2 - p1) / length
-    angle = _label_angle(seg)
-    for shrink in _font_shrinks(size):
-        s = size * shrink
-        # candidates: centroid first, then sliding along the base
-        # direction (long tabs leave room off-centre)
-        centroid = np.asarray(inner.centroid.coords[0], dtype=float)
-        step = 0.8 * s
-        n_steps = int(length / (2.0 * step))
-        candidates = [centroid]
-        for k in range(1, n_steps + 1):
-            candidates.extend([centroid + d * k * step,
-                               centroid - d * k * step])
-        for pos in candidates:
-            box = Polygon(_label_box(pos, angle, number, s))
-            if inner.contains(box):
-                return tuple(pos), angle, s
+    # candidate rows from just inside the base towards the tip: the
+    # trapezoid is widest at its base, so a number that misses the
+    # centroid (small tab, tapered body) often still fits near the
+    # base line; the centroid stays in the list as a last row
+    ring = tab.exterior.coords
+    base_mid = (np.asarray(ring[0], dtype=float)
+                + np.asarray(ring[1], dtype=float)) / 2.0
+    tip_mid = (np.asarray(ring[2], dtype=float)
+               + np.asarray(ring[3], dtype=float)) / 2.0
+    depth_vec = tip_mid - base_mid
+    depth = max(float(np.linalg.norm(depth_vec)), 1e-9)
+    n_dir = depth_vec / depth
+    rows = [base_mid + n_dir * frac * depth
+            for frac in (0.15, 0.3, 0.45, 0.6, 0.75, 0.9)]
+    rows.append(np.asarray(inner.centroid.coords[0], dtype=float))
+
+    # on-tab shrink steps: like _font_shrinks but the last step is
+    # clamped TO the 1.5 mm floor instead of dropped, so a 2.5 mm
+    # label may still try exactly 1.5 mm (the floor stays intact)
+    shrinks = tuple(dict.fromkeys(
+        max(size * s, _MIN_LABEL_SIZE) / size for s in (1.0, 0.7, 0.5)))
+
+    def fits(angle: float, pad: float) -> tuple | None:
+        for shrink in shrinks:
+            s = size * shrink
+            # each row also slides along the base direction (long
+            # tabs leave room off-centre); the grid stays fine enough
+            # for the tight vertical fallback on small tabs
+            step = 0.5 * s
+            n_steps = min(6, max(3, int(length / step)))
+            candidates = list(rows)
+            for row in rows:
+                for k in range(1, n_steps + 1):
+                    candidates.extend([row + d * k * step,
+                                       row - d * k * step])
+            for pos in candidates:
+                box = Polygon(_label_box(pos, angle, number, s, pad))
+                if inner.contains(box):
+                    return tuple(pos), angle, s
+        return None
+
+    for angle, pad in ((_label_angle(seg), 0.5),
+                       (_label_angle(seg), TAB_NUMBER_PAD),
+                       (_label_angle(seg) + 90.0, TAB_NUMBER_PAD)):
+        result = fits(angle, pad)
+        if result is not None:
+            return result
     return None
 
 
@@ -1207,11 +1249,14 @@ def _label_angle(seg: tuple) -> float:
 
 
 def _label_box(pos: np.ndarray, angle: float, number: int,
-               size: float) -> np.ndarray:
+               size: float, pad: float = 0.5) -> np.ndarray:
     """Corner points of a rotated number label (an oriented bounding
     box): half length from a ~0.7*size digit width plus padding, half
-    height from the cap height."""
-    half_len = 0.35 * size * len(str(number)) + 0.5
+    height from the cap height. The padding keeps neighbouring labels
+    apart; on-tab numbers use a tighter box (TAB_NUMBER_PAD) because
+    the tab margin already keeps the kerf away and the tab holds only
+    ONE label."""
+    half_len = 0.35 * size * len(str(number)) + pad
     half_w = 0.6 * size
     a = np.radians(angle)
     u = np.array([np.cos(a), np.sin(a)])
@@ -1499,6 +1544,10 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     # - the tab side then gets NO separate edge number (the digits sit
     # on the tab body, the bare partner edge keeps its own)
     on_tab: set = set()
+    def seg_key(seg) -> tuple:
+        """Hashable key of a 2D segment (coordinates rounded to 1 nm)."""
+        return tuple(np.round(np.asarray(seg, dtype=float).ravel(), 6))
+
     # per-net label boxes of the on-tab numbers, seeded into the shared
     # collision registry so no other annotation lands on them
     tab_boxes: dict[int, list] = {}
@@ -1571,10 +1620,10 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                                                size)
                 if tab_num is not None:
                     tpos, tangle, tsize = tab_num
-                    on_tab.add((id(net), fid, number))
+                    on_tab.add((id(net), fid, number, seg_key(segs[fid])))
                     tab_boxes.setdefault(id(net), []).append(
                         _label_box(np.asarray(tpos), tangle,
-                                   number, tsize))
+                                   number, tsize, TAB_NUMBER_PAD))
                 net.tabs.append((fid, tab, segs[fid], number, kind,
                                  tab_num))
                 taken.append((tab, tab.bounds))
@@ -1606,9 +1655,12 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         # plus the other facets of this net (in the net frame)
         fold_lines = [LineString([p1, p2]) for p1, p2, _k in net.folds]
         for fid, seg_t, number in cands:
-            if (net_id, fid, number) in on_tab:
+            if (net_id, fid, number, seg_key(seg_t)) in on_tab:
                 # the number travels ON the tab - a second copy next to
-                # the base edge would just recreate the old ambiguity
+                # the base edge would just recreate the old ambiguity.
+                # Keyed by SEGMENT, not (net, fid, number): a self pair
+                # (both sides on the same net) must still number its
+                # partner edge
                 continue
             avoid = fold_lines + [poly for f, poly in net.polys.items()
                                   if f != fid]
