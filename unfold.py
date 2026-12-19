@@ -316,13 +316,19 @@ class Net:
     placement: dict[int, tuple] = field(default_factory=dict)  # fid -> (R, t)
     overlap: float = 0.0        # self-overlap area accumulated while placing
     # glue tabs: (fid, tab polygon, attachment segment, edge number,
-    # fold kind of the attachment base). The base is a FOLD, not a
-    # cut: the tab stays attached to its net there and folds along
-    # it, so the laser must skip the base and score it instead.
+    # fold kind of the attachment base, tab number placement). The
+    # base is a FOLD, not a cut: the tab stays attached to its net
+    # there and folds along it, so the laser must skip the base and
+    # score it instead. The tab number placement is
+    # ((x, y), angle, size) when the pair number fits on the tab
+    # (Pepakura style) or None when the tab is too small - the
+    # number then lives on the partner edge only.
     tabs: list = field(default_factory=list)
     # numbered glue edges: (fid, segment, number, text position, text
-    # angle in degrees) - the same number marks both sides of every cut
-    # edge (Pepakura style); the label is rotated parallel to its edge
+    # angle in degrees) - tabless pairs mark both of their edges with
+    # the same number; tabbed pairs carry the number on the tab and
+    # only here on the partner edge. The label is rotated parallel to
+    # its edge
     edge_numbers: list = field(default_factory=list)
     # display name of the net ("NET 01", "NET 02", ...), assigned by
     # add_net_tags(); always set (also exported to unfold-meta.json)
@@ -1042,6 +1048,49 @@ def _cut_lines(net: Net) -> list:
     return out
 
 
+def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
+                         size: float) -> tuple | None:
+    """Fit a glue pair number INSIDE its tab trapezoid.
+
+    The number is engraved on the tab body (Pepakura style): the tab
+    folds over to its partner edge, so the digits travel with the tab
+    and the pairing reads directly off the sheet - a number floating
+    next to a neighbouring edge can no longer be mistaken for the
+    tab's own. Hard constraints: the label box stays fully inside the
+    tab with a kerf-safe margin from the tab outline (digits must not
+    be severed by the cut around the tab) and parallel to the base
+    edge like every edge number.
+
+    Returns (position, angle, used_size) or None when even the
+    smallest font has no room (small tabs) - the caller then falls
+    back to the classic edge number next to the base."""
+    margin = 0.5  # mm: kerf + a breath of clearance around the digits
+    inner = tab.buffer(-margin)
+    if inner.is_empty or inner.area <= 0:
+        return None
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
+    d = (p2 - p1) / length
+    angle = _label_angle(seg)
+    for shrink in _font_shrinks(size):
+        s = size * shrink
+        # candidates: centroid first, then sliding along the base
+        # direction (long tabs leave room off-centre)
+        centroid = np.asarray(inner.centroid.coords[0], dtype=float)
+        step = 0.8 * s
+        n_steps = int(length / (2.0 * step))
+        candidates = [centroid]
+        for k in range(1, n_steps + 1):
+            candidates.extend([centroid + d * k * step,
+                               centroid - d * k * step])
+        for pos in candidates:
+            box = Polygon(_label_box(pos, angle, number, s))
+            if inner.contains(box):
+                return tuple(pos), angle, s
+    return None
+
+
 # a tab may never point back into its own net: a tab whose body lies
 # inside the net's outline (in an enclosed channel or hole of a
 # doubled-back net) - or whose direction re-enters the net fill within
@@ -1395,11 +1444,15 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     blocked); unfold_mesh splits the pair's net at such a pair so the
     two sides land in different nets and the tab gets its room.
 
-    Every cut edge connects two facet sides; both sides get the same
-    number printed next to the edge (same number = glue together). The
-    trapezoid tab is attached to exactly ONE of the two sides (the one
-    with the lower facet id - deterministic). Short edges get numbers
-    but no tab (nothing to glue on).
+    Every cut edge connects two facet sides and forms one glue pair
+    (Pepakura convention: same number = glue together). The trapezoid
+    tab is attached to exactly ONE of the two sides (the one with the
+    lower facet id - deterministic) and carries the pair number
+    ENGRAVED ON ITS BODY, so the pairing reads directly off the sheet;
+    the bare partner edge keeps the same number next to it. When the
+    tab is too small for its digits the classic edge number is placed
+    next to the base instead (both sides numbered). Short edges get
+    numbers but no tab (nothing to glue on).
 
     Tabs never collide: each candidate tab must keep the TAB_CLEARANCE
     kerf distance to every other tab of its net, to the net's foreign
@@ -1442,6 +1495,13 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     size = _STYLES["number"]["size"]
     # Net is a mutable dataclass (unhashable), so key candidates by id
     candidates: dict[int, list] = {}
+    # pairs whose number is engraved ON their tab: (net id, fid, number)
+    # - the tab side then gets NO separate edge number (the digits sit
+    # on the tab body, the bare partner edge keeps its own)
+    on_tab: set = set()
+    # per-net label boxes of the on-tab numbers, seeded into the shared
+    # collision registry so no other annotation lands on them
+    tab_boxes: dict[int, list] = {}
     # per-net registry of the placed tabs (polygon + bounds) for the
     # tab collision ladder below
     tab_taken: dict[int, list] = {}
@@ -1504,7 +1564,19 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 kind = (_fold_kind(pa, pb)
                         if hasattr(pa, "normal") and hasattr(pb, "normal")
                         else None)
-                net.tabs.append((fid, tab, segs[fid], number, kind))
+                # Pepakura style: engrave the pair number ON the tab so
+                # the pairing reads directly off the sheet; fall back to
+                # the classic edge number when the tab is too small
+                tab_num = _place_number_on_tab(tab, segs[fid], number,
+                                               size)
+                if tab_num is not None:
+                    tpos, tangle, tsize = tab_num
+                    on_tab.add((id(net), fid, number))
+                    tab_boxes.setdefault(id(net), []).append(
+                        _label_box(np.asarray(tpos), tangle,
+                                   number, tsize))
+                net.tabs.append((fid, tab, segs[fid], number, kind,
+                                 tab_num))
                 taken.append((tab, tab.bounds))
                 placed_tab = True
                 break
@@ -1525,12 +1597,19 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 np.asarray(c[1][1]) - np.asarray(c[1][0]))))
         placed: list = []
         leaders_todo: list = []
+        # numbers engraved on tabs reserve their boxes first: neither
+        # the tag nor any edge number may land on them
+        placed.extend(tab_boxes.get(net_id, []))
         if net_labels_mode != "none" or orient_marks_mode != "none":
             _place_net_tag(net, net_labels_mode, orient_marks_mode, placed)
         # avoidance geometry for the outside-facet fallback: fold lines
         # plus the other facets of this net (in the net frame)
         fold_lines = [LineString([p1, p2]) for p1, p2, _k in net.folds]
         for fid, seg_t, number in cands:
+            if (net_id, fid, number) in on_tab:
+                # the number travels ON the tab - a second copy next to
+                # the base edge would just recreate the old ambiguity
+                continue
             avoid = fold_lines + [poly for f, poly in net.polys.items()
                                   if f != fid]
             result = _place_label(net.polys[fid], seg_t, number, size,
@@ -2023,6 +2102,25 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                 f'fill="{_STYLES["number"]["fill"]}" '
                 f'text-anchor="middle" '
                 f'dominant-baseline="middle">{number}</text>')
+        # numbers engraved ON their tab (Pepakura style): the digits
+        # travel with the tab, so the pairing reads directly off the
+        # sheet - same grey and rotation convention as the edge numbers
+        for entry in net.tabs:
+            tab_num = entry[5] if len(entry) > 5 else None
+            if tab_num is None:
+                continue
+            (tx, ty), angle, tsize = tab_num
+            txr, tyr = _xform_rot(tx, ty, rot)
+            x = txr + dx
+            y = sheet_h - (tyr + dy)
+            rot_t = -(angle + rot) if (angle or rot) else 0.0
+            nums.append(
+                f'<text x="{x:.3f}" y="{y:.3f}" '
+                f'transform="rotate({rot_t:.1f} {x:.3f} {y:.3f})" '
+                f'font-size="{tsize:.2f}" '
+                f'fill="{_STYLES["number"]["fill"]}" '
+                f'text-anchor="middle" '
+                f'dominant-baseline="middle">{entry[3]}</text>')
         # leader lines: numbers printed outside their facet get a thin
         # engraved line back to their edge midpoint (drawn on the same
         # UNFOLD_TEXT layer, same grey as the numbers)
@@ -2174,6 +2272,21 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                             "rotation": round(angle + rot, 1)},
             ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
                             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+        # numbers engraved ON their tab (Pepakura style): same grey,
+        # same rotation convention as the edge numbers
+        for entry in net.tabs:
+            tab_num = entry[5] if len(entry) > 5 else None
+            if tab_num is None:
+                continue
+            (tx, ty), angle, tsize = tab_num
+            txr, tyr = _xform_rot(tx, ty, rot)
+            msp.add_text(
+                str(entry[3]),
+                dxfattribs={"layer": "UNFOLD_TEXT",
+                            "height": round(tsize, 3),
+                            "rotation": round(angle + rot, 1)},
+            ).set_placement((round(txr + dx, 3), round(tyr + dy, 3)),
+                            align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
         # leader lines: same vocabulary as the SVG (thin engraved line
         # from an outside number back to its edge midpoint)
         for (fx, fy), (mx, my) in net.leaders:
@@ -2230,8 +2343,10 @@ def export_guide(path, nets: list[Net], cuts: list) -> None:
     svg.append(f'  <text x="{margin}" y="{margin + 5}" font-size="7" '
                f'{text}>{_esc(_("Assembly guide"))}</text>\n')
     svg.append(f'  <text x="{margin}" y="{margin + 11}" font-size="3.5" '
-               f'{text}>{_esc(_("Glue edge pairs - the same number marks "
-                                 "both sides of a glue edge."))}</text>\n')
+               f'{text}>{_esc(_("Glue edge pairs - the number on a tab "
+                                 "glues onto the edge with the same number "
+                                 "(tabless pairs: the same number marks "
+                                 "both edges)."))}</text>\n')
 
     # net thumbnails: outline scaled into its cell, y flipped (SVG is
     # y-down, the net frame is y-up)

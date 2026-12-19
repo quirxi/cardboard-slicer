@@ -519,8 +519,12 @@ With `--unfold` a low-poly mesh is turned into a foldable 2D net
 (papercraft / Pepakura style): coplanar neighbours are merged into
 larger facets, the facets are unfolded into the plane with a minimal
 set of cuts, fold lines are marked as **mountain** or **valley**, glue
-tabs and matching edge numbers (the same number marks both sides of
-every glue edge) are added, and the nets are nested onto the sheets.
+tabs and matching edge numbers are added, and the nets are nested onto the
+sheets. Tabs stay attached to their facet: the sheet is cut around each tab
+and its fold base is scored as a red/blue fold line instead of being cut
+through. When a glue pair has a tab, the pair number is engraved right on
+the tab (Pepakura style) and only the partner edge carries the number;
+tabless pairs mark both of their edges with the same number.
 Each number is engraved inside its own facet near its edge, parallel
 to it; the font shrinks in steps when a facet is too small, so numbers
 never cross a cut or fold line. On sliver facets with no inward room
@@ -583,7 +587,10 @@ readability floor for lasered cardboard). Numbers that find no inward
 room move outside their facet and get a thin engraved leader line back
 to their edge (`--unfold-no-leader-lines` omits the lines); a number
 that has no clear spot anywhere is left off the sheet entirely - its
-glue pair still appears in the assembly guide.
+glue pair still appears in the assembly guide. Numbers belonging to a
+tabbed glue pair are engraved directly on the tab with a kerf-safe
+margin; they only fall back to the partner edge when the tab is too
+small to hold the text.
 
 ![Net tag with orientation mark](docs/images/unfold-tag.png)
 
@@ -592,10 +599,10 @@ glue pair still appears in the assembly guide.
 
 Next to the sheets the unfold mode always writes `unfold-guide.svg` - a
 printable A4-width assembly guide with a thumbnail of every net and the
-list of glue edge pairs. The same edge number marks both sides of a
-glue edge (Pepakura convention), so `7 · NET 02 ↔ NET 05` in the list
-means: glue the two edges numbered 7 on the NET 02 and NET 05 nets
-together. The page height grows with the number of nets and pairs, so a
+list of glue edge pairs. The number on a tab glues onto the edge with
+the same number (tabless pairs: the same number marks both edges), so
+`7 · NET 02 ↔ NET 05` in the list means: glue tab 7 on one of the two
+nets onto the edge numbered 7 on the other net. The page height grows with the number of nets and pairs, so a
 browser or Inkscape prints it at 100 % scale over multiple pages if
 needed.
 
@@ -609,7 +616,7 @@ color (LightBurn & co.) see the same structure:
 | Layer | Content | Typical operation |
 |---|---|---|
 | `UNFOLD_CUT` (black) | net outlines and holes | Cut, full power |
-| `UNFOLD_TAB` (grey `#888888`) | glue tabs (they are cut too!) | Cut, full power |
+| `UNFOLD_TAB` (grey `#888888`) | glue tabs (cut around them - they stay attached at their scored fold base) | Cut, full power |
 | `UNFOLD_FOLD_MTN` (red `#cc0000`) | mountain folds | Score, low power |
 | `UNFOLD_FOLD_VAL` (blue `#0066cc`) | valley folds | Score, low power (or skip and crease by hand) |
 | `UNFOLD_TEXT` (grey `#555555`) | edge numbers, net names, orientation marks | Engrave, low power |
@@ -619,7 +626,8 @@ assign the same operation to `UNFOLD_CUT` + `UNFOLD_TAB` and to
 `UNFOLD_FOLD_MTN` + `UNFOLD_FOLD_VAL`. The tabs and fold lines are separate
 layers anyway, so you can still treat them differently (e.g. leave the valley
 folds unscored and crease them by hand, or turn a layer off to cut test
-pieces). In the SVG the groups are real layers (visible/hideable in Inkscape);
+pieces). Every tab fold base is drawn on the mountain/valley fold layers,
+so the tabs come out attached and fold there. In the SVG the groups are real layers (visible/hideable in Inkscape);
 in the DXF they are DXF layers. Numbers and tags share one grey, so
 color-based software gets exactly one engraving layer for all text.
 

@@ -142,6 +142,46 @@ class CutLineInterruptionTest(unittest.TestCase):
         self.assertEqual(c[0], c[-1])  # closed ring unchanged
 
 
+class NumberOnTabTest(unittest.TestCase):
+    """Option B: the pair number is engraved ON the tab body.
+
+    The tab side then gets NO separate edge number (the digits travel
+    with the tab), the bare partner edge keeps its number. Tabs too
+    small for their digits fall back to the classic edge numbers.
+    """
+
+    def test_number_fits_inside_a_big_tab(self):
+        tab = Polygon([(0, 0), (30, 0), (26, 8), (4, 8)])
+        result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (30.0, 0.0)),
+                                             42, 2.5)
+        self.assertIsNotNone(result)
+        pos, angle, size = result
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 42, size))
+        # kerf-safe: fully inside the tab with margin from the outline
+        self.assertTrue(tab.buffer(-0.25).contains(box))
+
+    def test_number_on_tiny_tab_falls_back(self):
+        tab = Polygon([(0, 0), (4, 0), (3.4, 1.6), (0.6, 1.6)])
+        result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (4.0, 0.0)),
+                                             1234, 2.5)
+        self.assertIsNone(result)
+
+    def test_tabbed_pair_numbers_only_the_partner_edge(self):
+        polys, offsets, cuts = wide_slot_world()
+        net, _facets = run_pass(polys, offsets, cuts)
+        self.assertEqual(len(net.tabs), 1)
+        number = net.tabs[0][3]
+        if net.tabs[0][5] is not None:
+            # number on the tab: exactly ONE edge number remains (the
+            # bare partner side), and it is NOT the tab's facet
+            sides = [(f, n) for f, _s, n, *_r in net.edge_numbers]
+            self.assertEqual(sides, [(1, number)])
+        else:
+            # fallback: both sides numbered as before
+            sides = [n for _f, _s, n, *_r in net.edge_numbers]
+            self.assertEqual(sides, [number, number])
+
+
 class TabBaseFoldKindTest(unittest.TestCase):
     """The tab base must carry the cut pair's virtual fold kind."""
 

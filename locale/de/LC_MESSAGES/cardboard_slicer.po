@@ -864,9 +864,6 @@ msgstr "Zusammenbau-Anleitung"
 msgid "Assembly guide written to {out}"
 msgstr "Zusammenbau-Anleitung geschrieben nach {out}"
 
-msgid "Glue edge pairs - the same number marks both sides of a glue edge."
-msgstr "Klebekanten-Paare – dieselbe Nummer markiert beide Seiten einer Klebekante."
-
 msgid "--unfold: omit the leader lines that connect numbers printed outside their facet to their edge; by default the lines are drawn"
 msgstr "--unfold: laesst die Hinweis-Striche weg, die ausserhalb der Facette platzierte Nummern mit ihrer Kante verbinden (Standard: die Striche werden gezeichnet)"
 
@@ -879,3 +876,6 @@ msgstr "--unfold: absolute Obergrenze fuer die Netz-Selbstueberlappung in mm^2; 
 
 msgid "Blocked tabs: {n} net split(s) so blocked glue pairs got their tab room."
 msgstr "Blockierte Tabs: {n} Netz-Aufteilung(en), damit blockierte Klebepaare ihren Tab-Platz bekamen."
+
+msgid "Glue edge pairs - the number on a tab glues onto the edge with the same number (tabless pairs: the same number marks both edges)."
+msgstr "Klebekanten-Paare – die Nummer auf einem Tab klebt auf die Kante mit derselben Nummer (tablose Paare: dieselbe Nummer markiert beide Kanten)."
