@@ -548,9 +548,11 @@ durchtrennt. Hat ein Klebepaar einen Tab, wird die Paar-Nummer direkt
 auf den Tab graviert (Pepakura-Stil) und nur die Partner-Kante trägt
 die Nummer; tablose Paare markieren beide Kanten mit derselben Nummer.
 Jede Nummer wird in der
-eigenen Facette nahe ihrer Kante und parallel zu ihr graviert; die Schrift
-verkleinert sich stufenweise, wenn eine Facette zu klein ist, sodass
-Nummern nie eine Schnitt- oder Falzlinie kreuzen. Bei schmalen Facetten
+eigenen Facette nahe ihrer Kante und parallel zu ihr graviert. Kanten-Nummern
+teilen sich eine einheitliche Größe (1,75 mm), damit eine Reihe von Kanten
+nie zwischen großen und kleinen Ziffern wechselt, und jede Nummer hält
+denselben sichtbaren Abstand zu ihrer Schnittlinie; Nummern auf Tabs
+skalieren mit dem Tab. Bei schmalen Facetten
 ohne Platz nach innen weicht die Nummer knapp außerhalb der Facette aus
 und bevorzugt dabei eine Stelle, die Falzlinien und Nachbarfacetten
 frei lässt.
