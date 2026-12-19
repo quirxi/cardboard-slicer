@@ -243,12 +243,11 @@ class OmissionTest(unittest.TestCase):
         nets = [build_net([(0, 0, 50, 0.4)])]
         net = nets[0]
         # block the fallback tier with a huge reserved box: emulate an
-        # annotation that already occupies every outside candidate
+        # annotation that already occupies every outside candidate (the
+        # annotation pass is idempotent and resets its state, so the
+        # blocker is injected through the monkeypatched placer)
         huge = np.array([[-1000.0, -1000.0], [1000.0, -1000.0],
                          [1000.0, 1000.0], [-1000.0, 1000.0]])
-        net.edge_numbers.append(
-            (0, ((10.0, 0.0), (40.0, 0.0)), 99,
-             (25.0, -1.5), 0.0, 2.5))
         vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
         real_place = unfold._place_label
 
@@ -262,8 +261,8 @@ class OmissionTest(unittest.TestCase):
                                         vertices)
         finally:
             unfold._place_label = real_place
-        # the fake number 99 stays, the real pair was omitted
-        self.assertEqual([t[2] for t in net.edge_numbers], [99])
+        # every candidate was blocked: the pair is omitted entirely
+        self.assertEqual([t[2] for t in net.edge_numbers], [])
         self.assertEqual(net.omitted_numbers, 2)
 
 

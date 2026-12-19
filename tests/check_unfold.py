@@ -199,8 +199,13 @@ def verify_reconstruct(orig, rec_path: Path, max_bow: float,
 def verify(mesh, args, out_dir: Path) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
-    facets, nets, folds, cuts, face2facet, n_extra = unfold.unfold_mesh(
-        mesh, merge=merge)
+    facets, nets, folds, cuts, face2facet, (n_extra, _n_splits) = \
+        unfold.unfold_mesh(mesh, merge=merge,
+                           # mirror the CLI default: every self-crossing
+                           # is separated into distinct nets, so the audit
+                           # must not tolerate residual self-overlap that
+                           # the real export no longer contains
+                           max_overlap_mm=0.0)
 
     # --- 1. partition: every face exactly one facet, every facet used
     if len(face2facet) != len(mesh.faces):
@@ -504,6 +509,38 @@ def verify(mesh, args, out_dir: Path) -> float:
         print(f"Tab kerf clearance: {clear_hits} violation(s) over "
               f"{clear_tabs} tab(s) (min {worst_clear:.2f} mm to "
               f"foreign cut geometry)")
+
+    # --- 5b-4. inward tabs: a tab whose body lies INSIDE its net's
+    # outline (enclosed channel/hole of a doubled-back net) or whose
+    # direction re-enters the net fill within unfold._TAB_INWARD_RANGE
+    # would be cut as an island inside the cut-out surface outline -
+    # the net is useless in practice, so any such tab is an engine
+    # bug -> FAIL (the ladder and the blocked-pair net split must
+    # prevent them)
+    inward = 0
+    for net in nets:
+        foot, filled, _pf, _pff = unfold._net_footprint(net)
+        for _fid, tab, seg, _number in net.tabs:
+            if tab.is_empty or not tab.is_valid:
+                continue
+            if unfold._tab_inward(tab, seg,
+                                  (foot, filled, _pf, _pff)):
+                inward += 1
+    if inward:
+        fail(f"{inward} inward tab(s) of {clear_tabs} - a tab must "
+             f"never lie inside its net's outline or point back at "
+             f"the net's own fill; the ladder must drop or move it "
+             f"and the blocked-pair split must separate the net")
+    print(f"Inward tabs: {inward} of {clear_tabs}")
+    # tabless pairs: informative only (short edges and pairs left
+    # tabless by the split cap glue edge-to-edge, documented in the
+    # assembly guide)
+    n_pairs = len(cuts)
+    tabless = n_pairs - n_tabs
+    if tabless:
+        print(f"Tabless pairs: {tabless} of {n_pairs} glue pair(s) "
+              f"(short edges, split-capped or both sides blocked) - "
+              f"glued edge-to-edge, see the assembly guide")
 
     # --- 5c. label legibility: the unified annotator places tag and
     # numbers against ONE collision registry, so overlapping number

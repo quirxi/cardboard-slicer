@@ -564,6 +564,58 @@ def _rebuild_net_folds(net: Net, facets: list[Facet], folds: list,
             queue.append(other)
 
 
+def _split_net_at_fold(net: Net, fold_edge: tuple, side_root: int,
+                       facets: list[Facet], folds: list, cuts: list,
+                       vertices: np.ndarray) -> Net:
+    """Demote `fold_edge` (a fold of `net`) into an extra cut and carve
+    the fold-tree component of `net` that contains `side_root` off as
+    a NEW net (returned; `net` keeps the rest of the facets).
+
+    The demoted fold lands in the global `cuts` list (a new glue pair
+    for the annotation pass). The new net keeps its already-flattened
+    geometry (rigid placements stay valid), only re-anchored at the
+    origin for tidy packing bounds; both nets' fold lists are rebuilt
+    from the updated global fold list. Shared by reduce_overlap (flat
+    splits) and the blocked-tab split of unfold_mesh.
+    """
+    folds.remove(fold_edge)
+    cuts.append(fold_edge)
+    fids = set(net.facets)
+    adj: dict[int, list[int]] = {}
+    for a, b, _vi, _vj in folds:
+        if a in fids and b in fids:
+            adj.setdefault(a, []).append(b)
+            adj.setdefault(b, []).append(a)
+    side: list = []
+    seen = {side_root}
+    queue = deque([side_root])
+    while queue:
+        cur = queue.popleft()
+        side.append(cur)
+        for other in adj.get(cur, ()):
+            if other not in seen:
+                seen.add(other)
+                queue.append(other)
+    new = Net()
+    move = None
+    for fid in side:
+        poly = net.polys[fid]
+        if move is None:
+            b = poly.bounds
+            move = np.array([-b[0], -b[1]])
+        rot, trans = net.placement[fid]
+        new.polys[fid] = shapely_transform(poly, np.eye(2), move)
+        new.placement[fid] = (rot, trans + move)
+        new.facets.append(fid)
+    for fid in side:
+        del net.polys[fid]
+        del net.placement[fid]
+    net.facets = [f for f in net.facets if f not in seen]
+    _rebuild_net_folds(net, facets, folds, vertices)
+    _rebuild_net_folds(new, facets, folds, vertices)
+    return new
+
+
 def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
                    cuts: list, vertices: np.ndarray, max_overlap: float,
                    max_overlap_mm: float = 100.0,
@@ -643,36 +695,12 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
             break
         best_k = max(weight, key=lambda k: weight[k])
         edge = net_folds[best_k]
-        folds.remove(edge)
-        cuts.append(edge)
         # the component on the idb side becomes its own net: it keeps
         # its already-flattened geometry (rigid placements stay valid),
         # only re-anchored at the origin for tidy packing bounds
-        side: list = []
-        seen = {idb}
-        queue = deque([idb])
-        while queue:
-            cur = queue.popleft()
-            side.append(cur)
-            for other, k in adj.get(cur, ()):
-                if k != best_k and other not in seen:
-                    seen.add(other)
-                    queue.append(other)
-        new = Net()
-        move = None
-        for fid in side:
-            poly = net.polys[fid]
-            if move is None:
-                b = poly.bounds
-                move = np.array([-b[0], -b[1]])
-            rot, trans = net.placement[fid]
-            new.polys[fid] = shapely_transform(poly, np.eye(2), move)
-            new.placement[fid] = (rot, trans + move)
-            new.facets.append(fid)
-        for fid in side:
-            del net.polys[fid]
-            del net.placement[fid]
-        net.facets = [f for f in net.facets if f not in seen]
+        new = _split_net_at_fold(net, edge, idb, facets, folds, cuts,
+                                 vertices)
+        seen = set(new.facets)
         # the kept side's polygons are untouched, so its cached conflict
         # list stays exact; the moved side is re-anchored, and translating
         # coordinates rounds them, so its list is recomputed fresh -
@@ -682,13 +710,71 @@ def reduce_overlap(nets: list[Net], facets: list[Facet], folds: list,
                               if fa not in seen and fb not in seen]
         conflicts[id(new)] = _net_conflicts(new)
         nets.append(new)
-        _rebuild_net_folds(net, facets, folds, vertices)
-        _rebuild_net_folds(new, facets, folds, vertices)
         n_extra += 1
     # report the exact residual overlap instead of the BFS running sum
     for net in nets:
         net.overlap = sum(a for a, _, _ in _net_conflicts(net))
     return n_extra
+
+
+# blocked-tab net splits are capped: every split adds a glue pair and
+# one more net, so beyond this many the remaining blocked pairs keep
+# their number and glue edge-to-edge (documented in the assembly guide)
+_MAX_TAB_SPLITS = 10
+
+
+def _split_for_blocked_pair(net: Net, ida: int, idb: int, seg: tuple,
+                            facets: list[Facet], folds: list, cuts: list,
+                            vertices: np.ndarray) -> Net | None:
+    """Split `net` at the fold-tree edge nearest the blocked glue pair.
+
+    A pair whose tab ladder failed on both sides lives inside ONE net:
+    its two edges face each other across the net's own geometry (slot,
+    doubled-back boundary), so no tab has room. Demoting the fold
+    closest to the blocked edge (net-frame midpoint distance) splits
+    the net exactly there - the two sides land in different nets that
+    are nested apart later, and the re-annotation gives every pair of
+    the split its tab back. Returns the carved-off net, or None when
+    no fold path connects the pair (already in different nets).
+    """
+    fids = set(net.facets)
+    adj: dict[int, list[tuple[int, tuple]]] = {}
+    for e in folds:
+        a, b, _vi, _vj = e
+        if a in fids and b in fids:
+            adj.setdefault(a, []).append((b, e))
+            adj.setdefault(b, []).append((a, e))
+    if ida not in adj or idb not in adj:
+        return None
+    prev: dict[int, tuple] = {ida: None}
+    queue = deque([ida])
+    while queue and idb not in prev:
+        cur = queue.popleft()
+        for other, e in adj.get(cur, ()):
+            if other not in prev:
+                prev[other] = (cur, e)
+                queue.append(other)
+    if idb not in prev:
+        return None
+    # score the path folds by the distance from their net-frame
+    # midpoint to the blocked edge; the nearest one splits "exactly
+    # there", the child side (away from ida) is carved off
+    blocked_mid = (np.asarray(seg[0], dtype=float)
+                   + np.asarray(seg[1], dtype=float)) / 2.0
+    best: tuple | None = None
+    node = idb
+    while prev[node] is not None:
+        parent, e = prev[node]
+        loc = facets[e[0]].local2d(vertices[[e[2], e[3]]])
+        pts = net.transform(e[0], loc)
+        mid = (np.asarray(pts[0]) + np.asarray(pts[1])) / 2.0
+        d = float(np.linalg.norm(mid - blocked_mid))
+        if best is None or d < best[0]:
+            best = (d, e, node)
+        node = parent
+    _d, fold_edge, child = best
+    return _split_net_at_fold(net, fold_edge, child, facets, folds,
+                              cuts, vertices)
 
 
 def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
@@ -706,7 +792,10 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
     cuts). net_labels_mode / orient_marks_mode / leader_lines
     configure the unified annotation pass (see add_tabs_and_numbers).
 
-    Returns (facets, nets, folds, cuts, face2facet, n_extra_cuts).
+    Returns (facets, nets, folds, cuts, face2facet, extra_cuts) where
+    extra_cuts is a (overlap_cuts, blocked_tab_splits) tuple - both are
+    fold->cut conversions, the first for flatness, the second so
+    blocked glue pairs get their tab room.
     """
     facets, face2facet = build_facets(mesh, merge=merge)
     connections = facet_connections(mesh, face2facet)
@@ -735,9 +824,39 @@ def unfold_mesh(mesh: trimesh.Trimesh, merge: bool = True,
         n_extra = reduce_overlap(nets, facets, folds, cuts,
                                  mesh.vertices, max_overlap,
                                  max_overlap_mm)
-    add_tabs_and_numbers(nets, facets, cuts, mesh.vertices,
-                         net_labels_mode, orient_marks_mode, leader_lines)
-    return facets, nets, folds, cuts, face2facet, n_extra
+    # blocked glue pairs (no tab fit on either side) split their net:
+    # the pair's sides land in different nets that are nested apart,
+    # and the re-annotation gives every separated pair its tab. Each
+    # round re-annotates everything from scratch (the annotation pass
+    # is idempotent), so the final state is always consistent
+    n_splits = 0
+    while True:
+        blocked = add_tabs_and_numbers(
+            nets, facets, cuts, mesh.vertices, net_labels_mode,
+            orient_marks_mode, leader_lines)
+        if not blocked or n_splits >= _MAX_TAB_SPLITS:
+            break
+        net_of = {fid: net for net in nets for fid in net.facets}
+        splits = 0
+        for _number, ida, idb, vi, vj in blocked:
+            if n_splits >= _MAX_TAB_SPLITS:
+                break
+            net = net_of.get(ida)
+            if net is None or net is not net_of.get(idb):
+                continue     # already different nets: nothing to split
+            loc = facets[ida].local2d(mesh.vertices[[vi, vj]])
+            seg = net.transform(ida, loc)
+            new_net = _split_for_blocked_pair(
+                net, ida, idb, seg, facets, folds, cuts, mesh.vertices)
+            if new_net is None:
+                continue
+            nets.append(new_net)
+            n_splits += 1
+            splits += 1
+            net_of = {fid: n for n in nets for fid in n.facets}
+        if not splits:
+            break    # nothing splittable: the pairs stay tabless
+    return facets, nets, folds, cuts, face2facet, (n_extra, n_splits)
 
 
 # ---------------------------------------------------------------------------
@@ -875,6 +994,75 @@ def _tab_fits(net: Net, tab: Polygon, fid: int, taken: list) -> bool:
         if tab.distance(poly) < TAB_CLEARANCE:
             return False
     return True
+
+
+# a tab may never point back into its own net: a tab whose body lies
+# inside the net's outline (in an enclosed channel or hole of a
+# doubled-back net) - or whose direction re-enters the net fill within
+# this range - would be cut as an island inside the cut-out surface
+# outline, which makes the net useless in practice even when the kerf
+# clearance alone would allow it. Such a tab is rejected by the ladder
+# (other side / shrunk base / drop; the blocked-pair net split then
+# separates the geometry so the pair gets its room elsewhere)
+_TAB_INWARD_RANGE = 8.0  # mm
+
+
+def _net_footprint(net: Net) -> tuple:
+    """(foot, filled, prep_foot, prep_filled) of a net: the exact
+    union of its facet polygons and the same union with interior rings
+    filled (exterior rings only), plus prepared wrappers for the many
+    point probes of the inward-tab check. Callers cache the tuple per
+    net - the union of a few hundred facets is far too expensive to
+    rebuild per candidate tab.
+    """
+    foot = unary_union(list(net.polys.values()))
+    parts = foot.geoms if foot.geom_type == "MultiPolygon" else [foot]
+    filled = unary_union([Polygon(p.exterior) for p in parts])
+    return (foot, filled, shapely.prepared.prep(foot),
+            shapely.prepared.prep(filled))
+
+
+def _tab_inward(tab: Polygon, seg: tuple, footprint: tuple) -> bool:
+    """True when the tab points back into its own net.
+
+    Two cases are rejected (the net's facet union is `footprint`):
+    (a) the tab body (attachment band removed) lies INSIDE the net's
+    visual outline - in an enclosed channel or hole of a doubled-back
+    net, where both walls are the net's own surface; and (b) the tab's
+    pointing direction (base midpoint -> body centroid) re-enters the
+    net fill within `_TAB_INWARD_RANGE`, i.e. the tab aims at the
+    net's own geometry across a narrow gap. Both make the tab an
+    island inside the cut-out outline: the kerf clearance alone is
+    not enough to call such a tab laserable.
+    """
+    foot, filled, prep_foot, prep_filled = footprint
+    body = tab.difference(
+        LineString([tuple(seg[0]), tuple(seg[1])])
+        .buffer(_TAB_ATTACH_BAND))
+    if body.is_empty:
+        return False
+    # (a) inside the outline: within a hole of the footprint
+    c = body.representative_point()
+    if prep_filled.contains(c) and not prep_foot.contains(c):
+        return True
+    # (b) pointing back at the net: sample along the base-midpoint ->
+    # body-centroid direction, starting just outside the attachment
+    # edge; the first sample inside the fill is a hit
+    p1 = np.asarray(seg[0], dtype=float)
+    p2 = np.asarray(seg[1], dtype=float)
+    mid = (p1 + p2) / 2.0
+    cc = np.asarray(body.centroid.coords[0])
+    d = cc - mid
+    n = float(np.linalg.norm(d))
+    if n < 1e-9:
+        return False
+    d /= n
+    t = 0.5
+    while t < _TAB_INWARD_RANGE:
+        if prep_foot.covers(Point(tuple(mid + d * t))):
+            return True
+        t += 0.25
+    return False
 
 
 # inward offsets tried in order when placing an edge number: the number
@@ -1150,8 +1338,16 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                          cuts: list, vertices: np.ndarray,
                          net_labels_mode: str = "outside",
                          orient_marks_mode: str = "outside",
-                         leader_lines: bool = True) -> None:
+                         leader_lines: bool = True) -> list:
     """Attach glue tabs and Pepakura-style edge numbers to the nets.
+
+    Idempotent: any annotation state of the nets (tabs, numbers,
+    leaders, tag) is reset first, so the pass can run again after a
+    net split. Returns the BLOCKED glue pairs as
+    (number, ida, idb, vi, vj) tuples - cut pairs whose tab ladder
+    failed on BOTH sides against geometry (too short edges are not
+    blocked); unfold_mesh splits the pair's net at such a pair so the
+    two sides land in different nets and the tab gets its room.
 
     Every cut edge connects two facet sides; both sides get the same
     number printed next to the edge (same number = glue together). The
@@ -1161,11 +1357,13 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
 
     Tabs never collide: each candidate tab must keep the TAB_CLEARANCE
     kerf distance to every other tab of its net, to the net's foreign
-    facets, and to its own facet's other passes (winding slivers); on
-    a violation it walks a deterministic ladder - other side of the
-    edge first, then a shrunk base (75 %, 50 %), then the tab is
-    dropped (the edge keeps its number, so the glue pair stays
-    complete in the assembly guide).
+    facets, and to its own facet's other passes (winding slivers); a
+    tab that points back into its own net (body inside the net's
+    outline, or aiming at the net's own fill across a narrow gap) is
+    rejected as well. On a violation the candidate walks a
+    deterministic ladder - other side of the edge first, then a shrunk
+    base (75 %, 50 %), then the tab is dropped (the edge keeps its
+    number, so the glue pair stays complete in the assembly guide).
 
     This is the UNIFIED annotation pass: every net gets its name, then
     - if label/mark modes are on - its name/orientation tag, and only
@@ -1181,6 +1379,15 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     exists either, the number is omitted (net.omitted_numbers) rather
     than printed illegibly overlapping something else.
     """
+    # idempotency: reset every net's annotation state first - the pass
+    # may run again after a net split (see unfold_mesh's blocked-pair
+    # loop), and the appended lists must not accumulate stale entries
+    for net in nets:
+        net.tabs.clear()
+        net.edge_numbers.clear()
+        net.leaders.clear()
+        net.omitted_numbers = 0
+        net.tag = None
     # names first: they are always set (metadata, assembly guide) even
     # when both label modes are off
     for i, net in enumerate(nets):
@@ -1192,6 +1399,11 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
     # per-net registry of the placed tabs (polygon + bounds) for the
     # tab collision ladder below
     tab_taken: dict[int, list] = {}
+    # per-net cached footprint (exact + outline-filled, prepared) for
+    # the inward-tab rule below
+    footprints: dict[int, tuple] = {}
+    # cut pairs whose tab ladder failed against geometry on BOTH sides
+    blocked_pairs: list = []
     for number, (ida, idb, vi, vj) in enumerate(cuts, start=1):
         edge_pts = vertices[[vi, vj]]
         segs = {}
@@ -1210,15 +1422,32 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         # a collision it moves to the other side, then shrinks its
         # base, and is dropped only as a last resort (the numbered
         # edge still glues via its partner tab on the other net side)
+        rejected = False
         for base_scale in _TAB_BASE_SCALES:
             placed_tab = False
             for fid in (min(ida, idb), max(ida, idb)):
                 net = net_of[fid]
                 tab = _tab_polygon(net.polys[fid], segs[fid], base_scale)
                 if tab is None:
+                    # too short edges legitimately go without a tab;
+                    # a long edge whose tab polygon was rejected (own
+                    # facet clearance, invalid shape) is a blockage
+                    length = float(np.linalg.norm(
+                        np.asarray(segs[fid][1], dtype=float)
+                        - np.asarray(segs[fid][0], dtype=float)))
+                    if length >= TAB_MIN_EDGE:
+                        rejected = True
+                    continue
+                footprint = footprints.get(id(net))
+                if footprint is None:
+                    footprint = _net_footprint(net)
+                    footprints[id(net)] = footprint
+                if _tab_inward(tab, segs[fid], footprint):
+                    rejected = True
                     continue
                 taken = tab_taken.setdefault(id(net), [])
                 if not _tab_fits(net, tab, fid, taken):
+                    rejected = True
                     continue
                 net.tabs.append((fid, tab, segs[fid], number))
                 taken.append((tab, tab.bounds))
@@ -1226,6 +1455,10 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 break
             if placed_tab:
                 break
+        if not placed_tab and rejected:
+            # both sides blocked against geometry: a candidate for the
+            # blocked-tab net split (short edges are not blocked)
+            blocked_pairs.append((number, ida, idb, vi, vj))
     # unified placement pass per net: tag block first, then the numbers
     # greedily from the longest to the shortest edge - all sharing one
     # collision registry, so no two annotations can end up on top of
@@ -1286,6 +1519,7 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
             if any(seg.intersects(b) for b in box_polys):
                 continue
             net.leaders.append((start, tuple(anchor)))
+    return blocked_pairs
 
 
 # tag block layout (fractions of the tag font size, consistent with
@@ -2437,7 +2671,7 @@ def run(args) -> None:
     """--unfold entry point (dispatched from slicer.main)."""
     _setup_lang(args.lang)
     mesh = slicer.load_mesh(str(args.input), args.scale, args.height)
-    facets, nets, folds, cuts, face2facet, n_extra = unfold_mesh(
+    facets, nets, folds, cuts, face2facet, (n_extra, n_splits) = unfold_mesh(
         mesh, merge=not args.unfold_no_merge,
         max_overlap=args.unfold_max_overlap / 100.0,
         max_overlap_mm=args.unfold_max_overlap_mm,
@@ -2465,6 +2699,9 @@ def run(args) -> None:
                 "(self-overlap {pct:.1f} % of the net area).").format(
                     n=n_extra,
                     pct=100.0 * total_overlap / max(net_area, 1e-9)))
+    if n_splits > 0:
+        print(_("Blocked tabs: {n} net split(s) so blocked glue pairs "
+                "got their tab room.").format(n=n_splits))
     print(_("Fold length {fl:.1f} mm ({m} mountain / {v} valley), "
             "cut length {cl:.1f} mm, {t} glue tab(s), {c} numbered "
             "glue edge(s)").format(fl=fold_len, m=n_mtn, v=n_val,
