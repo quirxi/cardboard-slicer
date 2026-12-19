@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Unit tests for attached tabs: base fold line, open tab outline and
+the interrupted cut layer.
+
+A glue tab must stay ATTACHED to its net: the laser cuts only the
+three outer sides of the trapezoid, the attachment base stays uncut
+and is scored as a fold line (same mountain/valley kind as the cut
+pair's virtual fold - the tab folds up together with the partner
+facet). The exports must reflect that: cut rings lose their tab base
+segments and the tab outline is drawn open.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+from shapely.geometry import LineString, Polygon
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+import unfold
+
+
+class _FakeFacet:
+    """Duck-typed Facet: local2d applies a 2D offset, plus the normal
+    and origin _fold_kind needs for the tab base's fold kind."""
+
+    def __init__(self, fid: int, dx: float = 0.0, dy: float = 0.0):
+        self.fid = fid
+        self.dx = dx
+        self.dy = dy
+        self.normal = np.array([0.0, 0.0, 1.0])
+        self.origin = np.array([0.0, 0.0, 0.0])
+
+    def local2d(self, pts) -> np.ndarray:
+        p = np.asarray(pts, dtype=float)[:, :2]
+        return p + np.array([self.dx, self.dy])
+
+
+def u_slot(slot_far: float) -> Polygon:
+    """Facet with a slot y in (8, slot_far), x in (30, 40), open at
+    the right edge; the lower slot wall runs (30,8)-(40,8)."""
+    return Polygon([(0, 0), (40, 0), (40, 8), (30, 8), (30, slot_far),
+                    (40, slot_far), (40, 25), (0, 25)])
+
+
+def wide_slot_world() -> tuple:
+    """Two facets across a 12 mm slot: the cut pair maps the world
+    edge (0,0)-(10,0) onto the lower slot wall (facet 0) and the upper
+    slot wall (facet 1); the tab lands on facet 0 (lower id wins)."""
+    lower = u_slot(20.0)
+    upper = Polygon([(30, 20), (40, 20), (40, 32), (30, 32)])
+    polys = {0: lower, 1: upper}
+    offsets = [(30.0, 8.0), (30.0, 20.0)]
+    cuts = [(0, 1, 0, 1)]
+    return polys, offsets, cuts
+
+
+def run_pass(polys: dict[int, Polygon], offsets: list[tuple[float, float]],
+             cuts: list) -> tuple:
+    """Run add_tabs_and_numbers on a synthetic single-net world; the
+    facets carry normals/origins so the tab base gets a fold kind."""
+    net = unfold.Net()
+    for i, poly in polys.items():
+        net.facets.append(i)
+        net.polys[i] = poly
+        net.placement[i] = (np.eye(2), np.zeros(2))
+    facets = [_FakeFacet(i, *offsets[i]) for i in polys]
+    nets = [net]
+    vertices = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+    unfold.add_tabs_and_numbers(nets, facets, cuts, vertices,
+                                net_labels_mode="none",
+                                orient_marks_mode="none")
+    return net, facets
+
+
+class TabBaseGeometryTest(unittest.TestCase):
+    """Direct probes of the tab base / open outline helpers."""
+
+    def test_base_is_first_ring_edge(self):
+        tab = Polygon([(0, 0), (10, 0), (8, 5), (2, 5)])
+        p1, p2 = unfold._tab_base(tab)
+        self.assertEqual(p1, (0.0, 0.0))
+        self.assertEqual(p2, (10.0, 0.0))
+
+    def test_open_coords_drop_the_base(self):
+        tab = Polygon([(0, 0), (10, 0), (8, 5), (2, 5)])
+        pts = unfold._tab_open_coords(tab)
+        # open path p2 -> tip -> p1: 4 points, starts at the base end
+        self.assertEqual(len(pts), 4)
+        self.assertEqual(tuple(pts[0]), (10.0, 0.0))
+        self.assertEqual(tuple(pts[-1]), (0.0, 0.0))
+        # the base segment (0,0)-(10,0) must NOT be part of the path
+        path = LineString(pts)
+        base = LineString([(0, 0), (10, 0)])
+        self.assertAlmostEqual(path.intersection(base).length, 0.0,
+                               places=9)
+
+    def test_shrunk_base_is_reported(self):
+        # a 0.5 base_scale candidate shrinks the base symmetrically
+        poly = Polygon([(0, 0), (10, 0), (10, 20), (0, 20)])
+        seg = ((0.0, 0.0), (10.0, 0.0))
+        tab = unfold._tab_polygon(poly, seg, 0.5)
+        self.assertIsNotNone(tab)
+        p1, p2 = unfold._tab_base(tab)
+        length = float(np.linalg.norm(np.asarray(p2) - np.asarray(p1)))
+        self.assertAlmostEqual(length, 5.0, places=9)
+
+
+class CutLineInterruptionTest(unittest.TestCase):
+    """_cut_lines must remove the tab base from the facet ring."""
+
+    def test_ring_splits_at_tab_base(self):
+        polys, offsets, cuts = wide_slot_world()
+        net, _facets = run_pass(polys, offsets, cuts)
+        self.assertEqual(len(net.tabs), 1)
+        lines = [LineString(c) for c in unfold._cut_lines(net)]
+        tab = net.tabs[0][1]
+        base = LineString(unfold._tab_base(tab))
+        # no cut line covers the tab base any more
+        for line in lines:
+            self.assertLess(line.intersection(base).length,
+                            1e-6 * base.length)
+        # the rest of the outline is still fully present: the cut
+        # pieces plus the bases reunite to the original rings
+        cut_len = sum(line.length for line in lines)
+        ring_len = sum(LineString(r).length
+                       for poly in net.polys.values()
+                       for r in [poly.exterior, *poly.interiors])
+        # (places=4: the 1e-6 base buffers shave sub-nanometre slivers)
+        self.assertAlmostEqual(cut_len + base.length, ring_len, places=4)
+
+    def test_ring_without_tabs_stays_closed(self):
+        net = unfold.Net()
+        net.facets.append(0)
+        net.polys[0] = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        net.placement[0] = (np.eye(2), np.zeros(2))
+        lines = unfold._cut_lines(net)
+        self.assertEqual(len(lines), 1)
+        c = lines[0]
+        self.assertEqual(c[0], c[-1])  # closed ring unchanged
+
+
+class TabBaseFoldKindTest(unittest.TestCase):
+    """The tab base must carry the cut pair's virtual fold kind."""
+
+    def test_tab_records_the_pair_fold_kind(self):
+        polys, offsets, cuts = wide_slot_world()
+        net, facets = run_pass(polys, offsets, cuts)
+        self.assertEqual(len(net.tabs), 1)
+        kind = net.tabs[0][4]
+        expected = unfold._fold_kind(facets[0], facets[1])
+        self.assertEqual(kind, expected)
+        self.assertIn(kind, ("mountain", "valley"))
+
+    def test_fold_kind_follows_pair_convexity(self):
+        # convex pair (child centre behind the parent's plane) folds as
+        # a mountain, a concave pair as a valley (_fold_kind contract)
+        parent = _FakeFacet(0)
+        child = _FakeFacet(1)
+        child.origin = np.array([0.0, 0.0, -5.0])  # behind -> convex
+        self.assertEqual(unfold._fold_kind(parent, child), "mountain")
+        child.origin = np.array([0.0, 0.0, 5.0])   # in front -> concave
+        self.assertEqual(unfold._fold_kind(parent, child), "valley")
+
+
+if __name__ == "__main__":
+    unittest.main()

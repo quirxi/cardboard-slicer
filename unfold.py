@@ -315,7 +315,10 @@ class Net:
     folds: list = field(default_factory=list)
     placement: dict[int, tuple] = field(default_factory=dict)  # fid -> (R, t)
     overlap: float = 0.0        # self-overlap area accumulated while placing
-    # glue tabs: (fid, tab polygon, attachment segment, edge number)
+    # glue tabs: (fid, tab polygon, attachment segment, edge number,
+    # fold kind of the attachment base). The base is a FOLD, not a
+    # cut: the tab stays attached to its net there and folds along
+    # it, so the laser must skip the base and score it instead.
     tabs: list = field(default_factory=list)
     # numbered glue edges: (fid, segment, number, text position, text
     # angle in degrees) - the same number marks both sides of every cut
@@ -996,6 +999,49 @@ def _tab_fits(net: Net, tab: Polygon, fid: int, taken: list) -> bool:
     return True
 
 
+def _tab_base(tab: Polygon) -> tuple:
+    """Attachment base segment (p1, p2) of a tab trapezoid: the ring
+    starts with it (see _tab_polygon), so the first ring edge IS the
+    base - also for a shrunk base_scale candidate."""
+    c = list(tab.exterior.coords)
+    return tuple(c[0]), tuple(c[1])
+
+
+def _tab_open_coords(tab: Polygon) -> list:
+    """Tab outline WITHOUT the attachment base: the three outer sides
+    as one open polyline (p2 -> tip -> p1). The laser must not cut the
+    base - the tab stays attached to its net there and folds along
+    it, so the export draws the base as a fold line instead."""
+    return list(tab.exterior.coords)[1:]
+
+
+def _cut_lines(net: Net) -> list:
+    """Cut polylines of one net with every tab base removed.
+
+    The facet rings contain the attachment edges, but a tab base must
+    NOT be cut (the tab stays attached and folds along it), so each
+    ring is differenced by its tabs' base segments: a ring with tabs
+    on it splits into open pieces, rings without tabs pass through
+    unchanged (closed)."""
+    bases: dict[int, list] = {}
+    for entry in net.tabs:
+        bases.setdefault(entry[0], []).append(LineString(_tab_base(entry[1])))
+    out = []
+    for fid, poly in net.polys.items():
+        mine = bases.get(fid)
+        for ring in [poly.exterior, *poly.interiors]:
+            line = LineString(ring)
+            if mine:
+                covered = unary_union([b.buffer(1e-6) for b in mine])
+                line = line.difference(covered)
+            parts = line.geoms if hasattr(line, "geoms") else [line]
+            for part in parts:
+                coords = list(part.coords)
+                if len(coords) >= 2:
+                    out.append(coords)
+    return out
+
+
 # a tab may never point back into its own net: a tab whose body lies
 # inside the net's outline (in an enclosed channel or hole of a
 # doubled-back net) - or whose direction re-enters the net fill within
@@ -1449,7 +1495,16 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 if not _tab_fits(net, tab, fid, taken):
                     rejected = True
                     continue
-                net.tabs.append((fid, tab, segs[fid], number))
+                # the tab base folds exactly like the virtual fold of
+                # this cut pair would (convex pair -> the tab folds up
+                # with the partner facet, mountain; concave -> valley):
+                # folding by the pair's dihedral lays the tab flat on
+                # the partner facet's inner side
+                pa, pb = facets[ida], facets[idb]
+                kind = (_fold_kind(pa, pb)
+                        if hasattr(pa, "normal") and hasattr(pb, "normal")
+                        else None)
+                net.tabs.append((fid, tab, segs[fid], number, kind))
                 taken.append((tab, tab.bounds))
                 placed_tab = True
                 break
@@ -1920,17 +1975,30 @@ def export_svg(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
     sees one identical layer vocabulary in both formats."""
     cuts, tabs, mtn, val, nums, tags = [], [], [], [], [], []
     for net, (dx, dy, rot) in sheet_nets:
-        for poly in net.polys.values():
-            for ring in [poly.exterior, *poly.interiors]:
-                cuts.append(
-                    f'<polyline points="{_svg_pts(ring.coords, dx, dy, sheet_h, rot)}" '
-                    f'fill="none" stroke="{_STYLES["cut"]["stroke"]}" '
-                    f'stroke-width="{_STYLES["cut"]["width"]}"/>')
-        for fid, tab, _seg, _num in net.tabs:
+        for coords in _cut_lines(net):
+            # open pieces where tabs attach: the tab bases stay uncut
+            cuts.append(
+                f'<polyline points="{_svg_pts(coords, dx, dy, sheet_h, rot)}" '
+                f'fill="none" stroke="{_STYLES["cut"]["stroke"]}" '
+                f'stroke-width="{_STYLES["cut"]["width"]}"/>')
+        for entry in net.tabs:
+            tab, kind = entry[1], (entry[4] if len(entry) > 4 else None)
+            # open outline (the three outer sides) - the base is the
+            # fold line below, cutting it would detach the tab
             tabs.append(
-                f'<polyline points="{_svg_pts(tab.exterior.coords, dx, dy, sheet_h, rot)}" '
+                f'<polyline points="{_svg_pts(_tab_open_coords(tab), dx, dy, sheet_h, rot)}" '
                 f'fill="none" stroke="{_STYLES["tab"]["stroke"]}" '
                 f'stroke-width="{_STYLES["tab"]["width"]}"/>')
+            if kind:
+                st = _STYLES[kind]
+                p1, p2 = _tab_base(tab)
+                x1, y1, x2, y2 = _svg_line(p1, p2, dx, dy, sheet_h, rot)
+                dash = (f' stroke-dasharray="{st["dash"]}"' if st["dash"]
+                        else "")
+                (mtn if kind == "mountain" else val).append(
+                    f'<line x1="{x1:.3f}" y1="{y1:.3f}" x2="{x2:.3f}" '
+                    f'y2="{y2:.3f}" stroke="{st["stroke"]}" '
+                    f'stroke-width="{st["width"]}"{dash}/>')
         for (_p1, _p2, kind) in net.folds:
             st = _STYLES[kind]
             x1, y1, x2, y2 = _svg_line(_p1, _p2, dx, dy, sheet_h, rot)
@@ -2069,12 +2137,25 @@ def export_dxf(path, sheet_nets, sheet_w: float, sheet_h: float) -> None:
                                             "closed": closed})
 
     for net, (dx, dy, rot) in sheet_nets:
-        for poly in net.polys.values():
-            add_ring(poly.exterior, "UNFOLD_CUT", dx, dy, rot)
-            for ring in poly.interiors:
-                add_ring(ring, "UNFOLD_CUT", dx, dy, rot)
-        for _fid, tab, _seg, _num in net.tabs:
-            add_ring(tab.exterior, "UNFOLD_TAB", dx, dy, rot)
+        for coords in _cut_lines(net):
+            # open pieces where tabs attach: the tab bases stay uncut
+            add_ring(LineString(coords), "UNFOLD_CUT", dx, dy, rot,
+                     closed=False)
+        for entry in net.tabs:
+            tab, kind = entry[1], (entry[4] if len(entry) > 4 else None)
+            # open outline (the three outer sides) - the base is the
+            # fold line below, cutting it would detach the tab
+            add_ring(LineString(_tab_open_coords(tab)), "UNFOLD_TAB",
+                     dx, dy, rot, closed=False)
+            if kind:
+                layer = ("UNFOLD_FOLD_MTN" if kind == "mountain"
+                         else "UNFOLD_FOLD_VAL")
+                p1, p2 = _tab_base(tab)
+                (p1x, p1y), (p2x, p2y) = (_xform_rot(*p1, rot),
+                                          _xform_rot(*p2, rot))
+                msp.add_line((round(p1x + dx, 3), round(p1y + dy, 3)),
+                             (round(p2x + dx, 3), round(p2y + dy, 3)),
+                             dxfattribs={"layer": layer})
         for (p1, p2, kind) in net.folds:
             layer = ("UNFOLD_FOLD_MTN" if kind == "mountain"
                      else "UNFOLD_FOLD_VAL")
