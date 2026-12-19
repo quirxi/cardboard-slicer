@@ -563,7 +563,9 @@ cut selection is planned (`--unfold-cuts FILE`).
 
 The nets are packed with the real nesting engine (the same 8-strategy
 packer the layering mode uses), so they keep a real cutting gap and
-spill onto more sheets instead of overlapping. `--unfold-no-nest` falls
+spill onto more sheets instead of overlapping. Net footprints carry no
+holes, so a net is never packed inside another net's opening.
+`--unfold-no-nest` falls
 back to the simple left-to-right shelf layout (debugging aid). For
 papercraft, aim for 200-500 faces and reduce first with
 `--reduce-faces` (see above) - strongly curved scans unfold much more
