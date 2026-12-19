@@ -618,8 +618,11 @@ ihrer Kante (`--unfold-no-leader-lines` unterdrückt die Striche); eine
 Nummer ohne freien Platz überhaupt bleibt ganz weg vom Bogen – ihr
 Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung. Nummern von
 Klebepaaren mit Tab werden mit Kerf-sicherem Rand direkt auf den Tab
-graviert; sie weichen nur zur Partner-Kante aus, wenn der Tab zu klein
-für den Text ist.
+graviert und schrumpfen dort bis auf eine 1,0-mm-Grenze (Kantennummern
+behalten die 1,5-mm-Grenze — auf dem Tab reist die Ziffer mit ihrem
+Partner, daher bleibt auch eine kleinere Glyphe eindeutig); sie weichen
+nur zur Partner-Kante aus, wenn selbst das keinen Platz auf dem Tab
+lässt.
 
 ![Netz-Marke mit Orientierungsmerkmal](docs/images/unfold-tag.png)
 

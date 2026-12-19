@@ -179,16 +179,32 @@ class NumberOnTabTest(unittest.TestCase):
         # the digits sit in the base half, not out at the tip
         self.assertLess(pos[1], 4.0)
 
-    def test_small_tab_rescued_by_the_vertical_fallback(self):
-        # 3 digits at the 1.5 mm floor need ~4.2 mm of label length: a
-        # 4.18 mm base tab can never hold them horizontally, but the
-        # 90 deg fallback stacks them across the 5 mm tab depth
+    def test_small_tab_rescued_by_the_on_tab_font_floor(self):
+        # 3 digits at the 1.5 mm edge floor need ~4.2 mm of label
+        # length: a 4.18 mm base tab can never hold them at that size,
+        # but on-tab digits may go down to the 1.0 mm floor, which fits
+        # horizontally even on this narrow tab
         tab = Polygon([(0, 0), (4.18, 0), (3.34, 5), (0.84, 5)])
         result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (4.18, 0.0)),
                                              403, 2.5)
         self.assertIsNotNone(result)
         pos, angle, size = result
-        self.assertEqual(size, 1.5)  # readability floor
+        self.assertEqual(size, unfold.TAB_NUMBER_MIN_SIZE)
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 403,
+                                        size, unfold.TAB_NUMBER_PAD))
+        self.assertTrue(tab.buffer(-0.25).contains(box))
+
+    def test_small_tab_rescued_by_the_vertical_fallback(self):
+        # a 3.3 mm base tab cannot hold a 3-digit 1.0 mm label
+        # horizontally either (the inner width stays below the 2.3 mm
+        # box length), but the 90 deg fallback stacks the digits
+        # across the 5 mm tab depth
+        tab = Polygon([(0, 0), (3.3, 0), (3.1, 5), (0.2, 5)])
+        result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (3.3, 0.0)),
+                                             403, 2.5)
+        self.assertIsNotNone(result)
+        pos, angle, size = result
+        self.assertLessEqual(size, 1.25)  # on-tab floor region
         box = Polygon(unfold._label_box(np.asarray(pos), angle, 403,
                                         size, unfold.TAB_NUMBER_PAD))
         self.assertTrue(tab.buffer(-0.25).contains(box))

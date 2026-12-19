@@ -589,8 +589,10 @@ to their edge (`--unfold-no-leader-lines` omits the lines); a number
 that has no clear spot anywhere is left off the sheet entirely - its
 glue pair still appears in the assembly guide. Numbers belonging to a
 tabbed glue pair are engraved directly on the tab with a kerf-safe
-margin; they only fall back to the partner edge when the tab is too
-small to hold the text.
+margin, shrinking down to a 1.0 mm floor there (edge labels keep the
+1.5 mm floor - on the tab the digits travel with their partner, so a
+smaller glyph stays unambiguous); they only fall back to the partner
+edge when even that leaves no room on the tab.
 
 ![Net tag with orientation mark](docs/images/unfold-tag.png)
 
