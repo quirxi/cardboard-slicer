@@ -1053,6 +1053,22 @@ def _cut_lines(net: Net) -> list:
 # ONE label, so neighbour spacing padding would waste tab room
 TAB_NUMBER_PAD = 0.1
 
+# readability floor for digits engraved ON a tab (mm): deliberately
+# below the 1.5 mm edge-label floor - the digits travel with their tab
+# and pair up one-to-one with the partner edge number, so a smaller
+# glyph is still unambiguous, and the extra range rescues numbers on
+# tabs that could never hold a 1.5 mm label (long edges get deep but
+# narrow tabs through the 0.35 * length depth cap)
+TAB_NUMBER_MIN_SIZE = 1.0
+
+# last-resort inner margin for on-tab digits (mm): the digits are
+# ENGRAVED, not cut, so they only need to stay clear of the kerf of
+# the tab outline - 0.4 mm inner margin + the 0.1 mm box pad keeps
+# the glyphs ~0.5 mm away from the cut path, comfortably wider than
+# any realistic kerf, while rescuing numbers on tabs whose 45 degree
+# bevels already ate most of a shrunk base
+TAB_NUMBER_MARGIN = 0.4
+
 
 def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
                          size: float) -> tuple | None:
@@ -1068,9 +1084,11 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
 
     Three passes, first fit wins: parallel to the base with the full
     label box (the sheet-wide convention), then with the tighter
-    on-tab box, then rotated 90 deg (digits stacked across the tab) -
-    small tabs are deeper than wide, so the vertical fallback rescues
-    numbers that can never fit horizontally at the 1.5 mm font floor.
+    on-tab box, then rotated 90 deg (digits stacked across the tab),
+    and finally the tight box again with the reduced TAB_NUMBER_MARGIN
+    inner clearance for tabs whose 45 degree bevels ate the shrunk
+    base. On-tab digits may shrink to the 1.0 mm TAB_NUMBER_MIN_SIZE
+    floor (edge labels keep 1.5 mm).
 
     Returns (position, angle, used_size) or None when even the
     smallest font has no room (very small tabs) - the caller then
@@ -1079,6 +1097,7 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
     inner = tab.buffer(-margin)
     if inner.is_empty or inner.area <= 0:
         return None
+    tight = tab.buffer(-TAB_NUMBER_MARGIN)
     p1 = np.asarray(seg[0], dtype=float)
     p2 = np.asarray(seg[1], dtype=float)
     length = max(float(np.linalg.norm(p2 - p1)), 1e-9)
@@ -1099,13 +1118,14 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
             for frac in (0.15, 0.3, 0.45, 0.6, 0.75, 0.9)]
     rows.append(np.asarray(inner.centroid.coords[0], dtype=float))
 
-    # on-tab shrink steps: like _font_shrinks but the last step is
-    # clamped TO the 1.5 mm floor instead of dropped, so a 2.5 mm
-    # label may still try exactly 1.5 mm (the floor stays intact)
+    # on-tab shrink steps: like _font_shrinks but clamped TO the
+    # on-tab floor instead of dropped, and with a finer 0.4 step, so a
+    # 2.5 mm label walks 2.5 -> 1.75 -> 1.25 -> 1.0 mm on a tight tab
     shrinks = tuple(dict.fromkeys(
-        max(size * s, _MIN_LABEL_SIZE) / size for s in (1.0, 0.7, 0.5)))
+        max(size * s, TAB_NUMBER_MIN_SIZE) / size
+        for s in (1.0, 0.7, 0.5, 0.4)))
 
-    def fits(angle: float, pad: float) -> tuple | None:
+    def fits(angle: float, pad: float, region: Polygon) -> tuple | None:
         for shrink in shrinks:
             s = size * shrink
             # each row also slides along the base direction (long
@@ -1120,14 +1140,16 @@ def _place_number_on_tab(tab: Polygon, seg: tuple, number: int,
                                        row - d * k * step])
             for pos in candidates:
                 box = Polygon(_label_box(pos, angle, number, s, pad))
-                if inner.contains(box):
+                if region.contains(box):
                     return tuple(pos), angle, s
         return None
 
-    for angle, pad in ((_label_angle(seg), 0.5),
-                       (_label_angle(seg), TAB_NUMBER_PAD),
-                       (_label_angle(seg) + 90.0, TAB_NUMBER_PAD)):
-        result = fits(angle, pad)
+    for angle, pad, region in ((_label_angle(seg), 0.5, inner),
+                               (_label_angle(seg), TAB_NUMBER_PAD, inner),
+                               (_label_angle(seg) + 90.0,
+                                TAB_NUMBER_PAD, inner),
+                               (_label_angle(seg), TAB_NUMBER_PAD, tight)):
+        result = fits(angle, pad, region)
         if result is not None:
             return result
     return None
