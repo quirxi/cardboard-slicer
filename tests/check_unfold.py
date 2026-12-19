@@ -200,7 +200,12 @@ def verify(mesh, args, out_dir: Path) -> float:
     scale = float(max(mesh.extents.max(), 1.0))
     merge = not args.unfold_no_merge
     facets, nets, folds, cuts, face2facet, (n_extra, _n_splits) = \
-        unfold.unfold_mesh(mesh, merge=merge)
+        unfold.unfold_mesh(mesh, merge=merge,
+                           # mirror the CLI default: every self-crossing
+                           # is separated into distinct nets, so the audit
+                           # must not tolerate residual self-overlap that
+                           # the real export no longer contains
+                           max_overlap_mm=0.0)
 
     # --- 1. partition: every face exactly one facet, every facet used
     if len(face2facet) != len(mesh.faces):
