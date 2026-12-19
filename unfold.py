@@ -1021,6 +1021,12 @@ def _tab_open_coords(tab: Polygon) -> list:
     return list(tab.exterior.coords)[1:]
 
 
+# hair-thin facet threshold (mm): a facet whose mean ring width
+# (2 * area / ring length) is below this is narrower than any laser
+# kerf - its outline is uncuttable and is dropped from the cut layer
+_SLIVER_WIDTH_MM = 0.2
+
+
 def _cut_lines(net: Net) -> list:
     """Cut polylines of one net with every tab base and every fold
     edge removed.
@@ -1035,11 +1041,12 @@ def _cut_lines(net: Net) -> list:
     passes through unchanged (closed).
 
     Differencing by the fold edges also erases the cut slivers of
-    degenerate hair-thin band facets: both long sides of such a band
-    are fold edges shared with the neighbours, so the band keeps no
-    cuttable outline at all - it simply folds flat onto its
-    neighbour, which is the only physically cuttable treatment at
-    0.01 mm band width anyway."""
+    degenerate hair-thin band facets whose whole outline consists of
+    fold edges. Slivers whose cut-pair side is NOT a fold edge are
+    handled by the sliver rule below: their surviving cut edge used
+    to render as a spurious black line running parallel to the fold
+    marks (the user-visible "black line at some tab bases but not at
+    others")."""
     bases: dict[int, list] = {}
     for entry in net.tabs:
         bases.setdefault(entry[0], []).append(LineString(_tab_base(entry[1])))
@@ -1050,6 +1057,19 @@ def _cut_lines(net: Net) -> list:
              for (p1, p2, _k) in net.folds
              if float(np.linalg.norm(np.asarray(p2, dtype=float)
                                      - np.asarray(p1, dtype=float))) > 0.0])
+    # degenerate hair-thin facets (mean ring width below
+    # _SLIVER_WIDTH_MM): far narrower than any laser kerf, so their
+    # outline cannot be cut as a piece anyway. Remove it entirely:
+    # the sliver stays attached and simply folds flat onto its
+    # neighbour(s) instead of leaving an uncuttable 0.01 mm slit (or
+    # a spurious black line along folds and tab bases) on the sheet.
+    sliver_rings = [ring
+                    for poly in net.polys.values()
+                    if poly.length > 0.0
+                    and 2.0 * poly.area / poly.length < _SLIVER_WIDTH_MM
+                    for ring in [poly.exterior, *poly.interiors]]
+    sliver_covered = (unary_union([r.buffer(1e-6) for r in sliver_rings])
+                      if sliver_rings else None)
     out = []
     for fid, poly in net.polys.items():
         mine = bases.get(fid)
@@ -1060,6 +1080,8 @@ def _cut_lines(net: Net) -> list:
                 line = line.difference(covered)
             if fold_covered is not None:
                 line = line.difference(fold_covered)
+            if sliver_covered is not None:
+                line = line.difference(sliver_covered)
             parts = line.geoms if hasattr(line, "geoms") else [line]
             for part in parts:
                 coords = list(part.coords)
@@ -1250,6 +1272,11 @@ def _tab_inward(tab: Polygon, seg: tuple, footprint: tuple) -> bool:
 # as a last resort moves to the outside (see _place_label)
 _LABEL_OFFSETS = (1.5, 2.5, 4.0)
 
+# clearance between an edge number's label box and any glue tab
+# outline (mm): the tab gets CUT out along that outline, so digits
+# touching it would be severed - keep a kerf-safe breathing gap
+_LABEL_TAB_CLEARANCE = 0.2
+
 # hard readability floor for engraved annotations (numbers, net name,
 # orientation mark): below roughly 1.5 mm the digits stop being legible
 # on lasered cardboard, so the font may shrink only down to this size
@@ -1394,7 +1421,8 @@ def _label_free(pos: np.ndarray, angle: float, number: int, size: float,
 
 
 def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
-                 placed: list, avoid: list | None = None) -> tuple | None:
+                 placed: list, avoid: list | None = None,
+                 blockers: list | None = None) -> tuple | None:
     """Greedy label placement for one edge number.
 
     Long edges are placed first (caller sorts). The label lives INSIDE
@@ -1413,7 +1441,10 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     cut edge makes the number ambiguous - and only degrades to
     possibly-crossing spots when nothing clear fits (a slightly
     ambiguous number beats a lost one; the leader line reconnects it
-    to its edge).
+    to its edge). The `blockers` geometry (the net's glue tab
+    outlines, buffered) is stricter: it is honoured in the inside
+    tier AND in the strict outside tier, because digits severed by
+    the tab cut are worse than a lost or ambiguous number.
 
     Returns (position, angle, used_size, outside) with outside=True
     when the label landed outside its facet (the caller draws the
@@ -1432,6 +1463,15 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
     shrinks = _font_shrinks(size)
     # prepared geometry makes the many containment probes cheap
     inside = shapely.prepared.prep(poly)
+    # hard no-go zones (glue tab outlines): a number may never sit on
+    # top of a tab - the tab gets cut out along that outline and the
+    # digits would be severed, and even a merely touching label reads
+    # as garbled at print size. Checked in the inside tier AND in the
+    # strict outside tier.
+    blockers = blockers or []
+
+    def blocked(box: Polygon) -> bool:
+        return any(box.intersects(g) for g in blockers)
 
     for shrink in shrinks:
         s = size * shrink
@@ -1441,7 +1481,8 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
         def fits(pos: np.ndarray, s: float = s) -> bool:
             box = Polygon(_label_box(pos, angle, number, s))
             return (inside.contains(box)
-                    and _label_free(pos, angle, number, s, placed))
+                    and _label_free(pos, angle, number, s, placed)
+                    and not blocked(box))
 
         for offset in _LABEL_OFFSETS:
             base = mid + inward * offset
@@ -1467,9 +1508,11 @@ def _place_label(poly: Polygon, seg: tuple, number: int, size: float,
             def free(pos, s=s, strict=strict) -> bool:
                 if not _label_free(pos, angle, number, s, placed):
                     return False
+                box = Polygon(_label_box(pos, angle, number, s))
+                if blocked(box):
+                    return False
                 if not strict:
                     return True
-                box = Polygon(_label_box(pos, angle, number, s))
                 return not any(box.intersects(g) for g in avoid)
 
             for offset in _LABEL_OFFSETS:
@@ -1696,6 +1739,15 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
         # avoidance geometry for the outside-facet fallback: fold lines
         # plus the other facets of this net (in the net frame)
         fold_lines = [LineString([p1, p2]) for p1, p2, _k in net.folds]
+        # glue tab outlines are HARD blockers for every edge number:
+        # a label on top of a tab would be severed by the tab's cut.
+        # Union + buffer once per net so the per-candidate probe stays
+        # a single intersects call.
+        tab_blocker = None
+        if net.tabs:
+            tab_blocker = unary_union(
+                [entry[1] for entry in net.tabs]).buffer(
+                _LABEL_TAB_CLEARANCE)
         for fid, seg_t, number in cands:
             if (net_id, fid, number, seg_key(seg_t)) in on_tab:
                 # the number travels ON the tab - a second copy next to
@@ -1706,8 +1758,9 @@ def add_tabs_and_numbers(nets: list[Net], facets: list[Facet],
                 continue
             avoid = fold_lines + [poly for f, poly in net.polys.items()
                                   if f != fid]
+            blockers = [tab_blocker] if tab_blocker is not None else None
             result = _place_label(net.polys[fid], seg_t, number, size,
-                                  placed, avoid)
+                                  placed, avoid, blockers)
             if result is None:
                 # no clear spot anywhere: omit instead of printing an
                 # illegible overlap (the glue pair stays in the guide)

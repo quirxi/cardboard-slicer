@@ -142,9 +142,10 @@ def run_pass_with_near_blocker(boxes, cuts, edge_len: float = 10.0):
     vertices = np.array([[0.0, 0.0, 0.0], [float(edge_len), 0.0, 0.0]])
     real_place = unfold._place_label
 
-    def place_with_blocker(poly, seg, number, size, placed, avoid=None):
+    def place_with_blocker(poly, seg, number, size, placed, avoid=None,
+                           blockers=None):
         return real_place(poly, seg, number, size,
-                          [blocker] + list(placed), avoid)
+                          [blocker] + list(placed), avoid, blockers)
 
     unfold._place_label = place_with_blocker
     try:
@@ -229,7 +230,8 @@ class LeaderLineTest(unittest.TestCase):
         vertices = np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
         real_place = unfold._place_label
 
-        def forced_place(_poly, seg, number, _size, _placed, avoid=None):
+        def forced_place(_poly, seg, number, _size, _placed, avoid=None,
+                         blockers=None):
             # number 1 far from the edge (its leader drops from
             # y = -1.5 to its edge anchor), number 2 right on that path
             if number == 1:
@@ -264,9 +266,10 @@ class OmissionTest(unittest.TestCase):
         vertices = np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
         real_place = unfold._place_label
 
-        def place_with_blocker(poly, seg, number, size, placed, avoid=None):
+        def place_with_blocker(poly, seg, number, size, placed, avoid=None,
+                               blockers=None):
             return real_place(poly, seg, number, size,
-                              [huge] + list(placed), avoid)
+                              [huge] + list(placed), avoid, blockers)
 
         unfold._place_label = place_with_blocker
         try:

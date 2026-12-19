@@ -616,7 +616,10 @@ Karton). Nummern ohne Platz im Inneren wandern nach außerhalb ihrer
 Facette und bekommen einen dünnen gravierten Hinweis-Strich zurück zu
 ihrer Kante (`--unfold-no-leader-lines` unterdrückt die Striche); eine
 Nummer ohne freien Platz überhaupt bleibt ganz weg vom Bogen – ihr
-Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung. Nummern von
+Klebekanten-Paar steht weiter in der Zusammenbau-Anleitung. Jede
+Kantennummer hält zudem 0,2 mm Abstand zu allen Tab-Umrissen (eine über
+einen Tab gedruckte Nummer würde vom Tab-Schnitt zerschnitten werden).
+Nummern von
 Klebepaaren mit Tab werden mit Kerf-sicherem Rand direkt auf den Tab
 graviert und schrumpfen dort bis auf eine 1,0-mm-Grenze (Kantennummern
 behalten die 1,5-mm-Grenze — auf dem Tab reist die Ziffer mit ihrem
@@ -648,7 +651,7 @@ Farbe zuordnet (LightBurn & Co.), dieselbe Struktur sehen:
 
 | Layer | Inhalt | Typische Operation |
 |---|---|---|
-| `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher (Falzkanten und Tab-Basen bleiben ungeschnitten – Falze werden stattdessen geritzt) | Schneiden, volle Leistung |
+| `UNFOLD_CUT` (schwarz) | Netzkonturen und Löcher (Falzkanten und Tab-Basen bleiben ungeschnitten – Falze werden stattdessen geritzt; entartete haarfeine Facetten schmaler als jede Kerf bleiben angehängt und falzen flach) | Schneiden, volle Leistung |
 | `UNFOLD_TAB` (grau `#888888`) | Klebelaschen (herum schneiden – sie bleiben an ihrer geritzten Falz-Basis hängen) | Schneiden, volle Leistung |
 | `UNFOLD_FOLD_MTN` (rot `#cc0000`) | Bergfalten | Ritzen, geringe Leistung |
 | `UNFOLD_FOLD_VAL` (blau `#0066cc`) | Talfalten | Ritzen, geringe Leistung (oder weglassen und von Hand knicken) |
