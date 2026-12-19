@@ -237,7 +237,9 @@ class TabLadderTest(unittest.TestCase):
         boxes = [(0, 0, 30, 30), (0, -3, 30, 0), (0, -30, 30, -27)]
         net = run_pass(facets, boxes, [(0, 1, 0, 1), (0, 2, 0, 1)])
         self.assertEqual([t[0] for t in net.tabs], [1, 2])
-        self.assertEqual(len(net.edge_numbers), 4)  # 2 cuts x 2 sides
+        # both pairs carry their number ON the tab (Pepakura style):
+        # only the two partner edges keep an edge number
+        self.assertEqual(len(net.edge_numbers), 2)
 
     def test_no_tab_tab_overlap_on_a_densely_cut_net(self):
         # repeated identical cuts: every placed tab pair must stay clear

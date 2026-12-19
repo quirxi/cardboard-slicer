@@ -166,6 +166,34 @@ class NumberOnTabTest(unittest.TestCase):
                                              1234, 2.5)
         self.assertIsNone(result)
 
+    def test_number_near_the_base_when_the_centroid_misses(self):
+        # strongly tapered tab: the centroid sits in the narrow tip
+        # region, but the wide base region still holds the digits
+        tab = Polygon([(0, 0), (12, 0), (2.6, 8), (1.4, 8)])
+        result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (12.0, 0.0)),
+                                             419, 2.5)
+        self.assertIsNotNone(result)
+        pos, angle, size = result
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 419, size))
+        self.assertTrue(tab.buffer(-0.25).contains(box))
+        # the digits sit in the base half, not out at the tip
+        self.assertLess(pos[1], 4.0)
+
+    def test_small_tab_rescued_by_the_vertical_fallback(self):
+        # 3 digits at the 1.5 mm floor need ~4.2 mm of label length: a
+        # 4.18 mm base tab can never hold them horizontally, but the
+        # 90 deg fallback stacks them across the 5 mm tab depth
+        tab = Polygon([(0, 0), (4.18, 0), (3.34, 5), (0.84, 5)])
+        result = unfold._place_number_on_tab(tab, ((0.0, 0.0), (4.18, 0.0)),
+                                             403, 2.5)
+        self.assertIsNotNone(result)
+        pos, angle, size = result
+        self.assertEqual(size, 1.5)  # readability floor
+        box = Polygon(unfold._label_box(np.asarray(pos), angle, 403,
+                                        size, unfold.TAB_NUMBER_PAD))
+        self.assertTrue(tab.buffer(-0.25).contains(box))
+        self.assertAlmostEqual(abs(angle) % 180.0, 90.0, places=6)
+
     def test_tabbed_pair_numbers_only_the_partner_edge(self):
         polys, offsets, cuts = wide_slot_world()
         net, _facets = run_pass(polys, offsets, cuts)
